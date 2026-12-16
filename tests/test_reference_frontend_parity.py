@@ -52,7 +52,7 @@ def test_request_measure_uses_the_preparation_frontend_for_structured_inputs() -
     assert measured.amount == len(prepared.token_ids)
 
 
-def test_request_measure_uses_character_shadow_frontend_token_count() -> None:
+def test_request_measure_counts_character_annotation_frontend_tokens() -> None:
     text = "Because someone called ART finally."
     start = text.index("ART")
     request = SynthesisSegment(
@@ -72,7 +72,7 @@ def test_request_measure_uses_character_shadow_frontend_token_count() -> None:
     )
 
     assert projected_text == "Because someone called A R T finally."
-    assert prepared.token_ids == projected.token_ids
+    assert prepared.token_ids != projected.token_ids
     assert prepared.text == text
 
     assert prepared.text == text

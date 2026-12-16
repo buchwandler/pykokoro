@@ -10,6 +10,7 @@ from kokorog2p import OverrideSpan, TokenAnnotation
 from kokorog2p.lexicons.registry import FileLexiconSource
 
 from pykokoro import G2LexFileRef
+from pykokoro.exceptions import InvalidLinguisticTokensError
 from pykokoro.language_routing import LanguageRoutingConfig
 from pykokoro.prepared_g2p import PreparedG2PAdapter
 from pykokoro.synthesis_config import SynthesisConfig
@@ -132,6 +133,248 @@ def test_prepared_adapter_forwards_request_text_overrides_annotations_and_routin
     assert result.alignment_tokens[1].char_end == 11
 
 
+@pytest.mark.parametrize("text", ["ID", "I D"])
+def test_prepared_adapter_projects_each_controlled_character_to_g2p_annotation(text: str) -> None:
+    request = SynthesisRequest(
+        id="character-annotations",
+        text=text,
+        language="en-us",
+        tokens=(),
+        say_as=(SayAsSpan(0, len(text), "characters"),),
+    )
+    module = ShadowTextG2P()
+
+    PreparedG2PAdapter(module).phonemize(request, _config())
+    assert module.g2p_creations[0][0]["use_spacy"] is False
+
+    frontend_text, kwargs = module.calls[0]
+    annotations = kwargs["annotations"]
+    assert frontend_text == "I D"
+    assert [
+        (item.start, item.end, item.text, item.tag, item.lemma, item.language)
+        for item in annotations
+    ] == [
+        (0, 1, "I", "CHARACTER", "I", "en-us"),
+        (2, 3, "D", "CHARACTER", "D", "en-us"),
+    ]
+
+
+def test_prepared_adapter_suppresses_linguistic_token_inside_character_span() -> None:
+    request = SynthesisRequest(
+        id="character-token-suppression",
+        text="ID",
+        language="en-us",
+        tokens=(LinguisticToken(0, 2, text="ID", tag="NNP"),),
+        say_as=(SayAsSpan(0, 2, "characters"),),
+    )
+    module = ShadowTextG2P()
+
+    PreparedG2PAdapter(module).phonemize(request, _config())
+
+    annotations = module.calls[0][1]["annotations"]
+    assert [(item.text, item.tag) for item in annotations] == [
+        ("I", "CHARACTER"),
+        ("D", "CHARACTER"),
+    ]
+
+
+def test_prepared_adapter_rejects_linguistic_token_straddling_character_span() -> None:
+    text = "Hi ID"
+    request = SynthesisRequest(
+        id="character-token-straddle",
+        text=text,
+        language="en-us",
+        tokens=(LinguisticToken(0, len(text), text=text, tag="NNP"),),
+        say_as=(SayAsSpan(3, 5, "characters"),),
+    )
+    module = ShadowTextG2P()
+
+    with pytest.raises(InvalidLinguisticTokensError, match="straddles"):
+        PreparedG2PAdapter(module).phonemize(request, _config())
+
+    assert module.calls == []
+
+
+@pytest.mark.parametrize("language", ["en", "en-us", "en-gb"])
+def test_prepared_adapter_realizes_compact_and_spaced_character_names_equivalently(
+    language: str,
+) -> None:
+    config = SynthesisConfig(
+        tokenizer_config=TokenizerConfig(lexicons=(), lexicon_data_policy="installed-only")
+    )
+    adapter = PreparedG2PAdapter()
+    prepared_by_text = {}
+    for text in ("ID", "I D"):
+        request = SynthesisRequest(
+            id=f"{language}-{text.replace(' ', '-')}",
+            text=text,
+            language=language,
+            tokens=(),
+            say_as=(SayAsSpan(0, len(text), "characters"),),
+        )
+        prepared_by_text[text] = adapter.phonemize(request, config)
+
+    compact = prepared_by_text["ID"]
+    spaced = prepared_by_text["I D"]
+    compact_characters = tuple((item.text, item.phonemes) for item in compact.alignment_tokens)
+    spaced_characters = tuple((item.text, item.phonemes) for item in spaced.alignment_tokens)
+    assert compact.phonemes == spaced.phonemes
+    assert compact_characters == spaced_characters
+    assert [text for text, _ in compact_characters] == ["I", "D"]
+    assert all(phonemes for _, phonemes in compact_characters)
+
+
+def test_prepared_adapter_character_reading_overrides_conflicting_token_tags() -> None:
+    config = SynthesisConfig(
+        tokenizer_config=TokenizerConfig(lexicons=(), lexicon_data_policy="installed-only")
+    )
+    adapter = PreparedG2PAdapter()
+    say_as = (SayAsSpan(0, 2, "characters"),)
+    without_tokens = adapter.phonemize(
+        SynthesisRequest(
+            id="characters-without-tags",
+            text="ID",
+            language="en-us",
+            tokens=(),
+            say_as=say_as,
+        ),
+        config,
+    )
+    with_conflicting_tags = adapter.phonemize(
+        SynthesisRequest(
+            id="characters-with-conflicting-tags",
+            text="ID",
+            language="en-us",
+            tokens=(
+                LinguisticToken(0, 1, text="I", tag="PRP"),
+                LinguisticToken(1, 2, text="D", tag="NNP"),
+            ),
+            say_as=say_as,
+        ),
+        config,
+    )
+
+    assert with_conflicting_tags.phonemes == without_tokens.phonemes
+    assert [(item.text, item.phonemes) for item in with_conflicting_tags.alignment_tokens] == [
+        (item.text, item.phonemes) for item in without_tokens.alignment_tokens
+    ]
+
+
+@pytest.mark.parametrize("text", ["Hi, ID child.", "The ID is valid."])
+def test_prepared_adapter_character_pronunciation_is_independent_of_sentence_context(
+    text: str,
+) -> None:
+    config = SynthesisConfig(
+        tokenizer_config=TokenizerConfig(lexicons=(), lexicon_data_policy="installed-only")
+    )
+    adapter = PreparedG2PAdapter()
+    standalone = adapter.phonemize(
+        SynthesisRequest(
+            id="standalone-characters",
+            text="ID",
+            language="en-us",
+            tokens=(),
+            say_as=(SayAsSpan(0, 2, "characters"),),
+        ),
+        config,
+    )
+    start = text.index("ID")
+    in_context = adapter.phonemize(
+        SynthesisRequest(
+            id="contextual-characters",
+            text=text,
+            language="en-us",
+            tokens=(),
+            say_as=(SayAsSpan(start, start + 2, "characters"),),
+        ),
+        config,
+    )
+
+    expected = tuple((item.text, item.phonemes) for item in standalone.alignment_tokens)
+    actual = tuple(
+        (item.text, item.phonemes)
+        for item in in_context.alignment_tokens
+        if item.char_start is not None
+        and item.char_end is not None
+        and start <= item.char_start
+        and item.char_end <= start + 2
+    )
+    assert actual == expected
+
+
+def test_prepared_adapter_orders_annotations_for_multiple_character_spans() -> None:
+    text = "ID met API."
+    second_start = text.index("API")
+    request = SynthesisRequest(
+        id="multiple-character-spans",
+        text=text,
+        language="en-us",
+        tokens=(),
+        say_as=(
+            SayAsSpan(0, 2, "characters"),
+            SayAsSpan(second_start, second_start + 3, "characters"),
+        ),
+    )
+    module = ShadowTextG2P()
+
+    PreparedG2PAdapter(module).phonemize(request, _config())
+
+    frontend_text, kwargs = module.calls[0]
+    annotations = kwargs["annotations"]
+    assert frontend_text == "I D met A P I."
+    assert [(item.text, item.start, item.end) for item in annotations] == [
+        ("I", 0, 1),
+        ("D", 2, 3),
+        ("A", 8, 9),
+        ("P", 10, 11),
+        ("I", 12, 13),
+    ]
+    assert all(item.tag == "CHARACTER" for item in annotations)
+    assert all(
+        left.end <= right.start for left, right in zip(annotations, annotations[1:], strict=False)
+    )
+
+
+def test_prepared_adapter_maps_each_mixed_alphanumeric_character() -> None:
+    request = SynthesisRequest(
+        id="mixed-character-annotations",
+        text="R2D2",
+        language="en-us",
+        tokens=(),
+        say_as=(SayAsSpan(0, 4, "characters"),),
+    )
+    module = ShadowTextG2P()
+
+    PreparedG2PAdapter(module).phonemize(request, _config())
+
+    annotations = module.calls[0][1]["annotations"]
+    assert [(item.text, item.start, item.end, item.tag) for item in annotations] == [
+        ("R", 0, 1, "CHARACTER"),
+        ("2", 2, 3, "CHARACTER"),
+        ("D", 4, 5, "CHARACTER"),
+        ("2", 6, 7, "CHARACTER"),
+    ]
+
+
+def test_prepared_adapter_pronounces_mixed_letters_and_digits_separately() -> None:
+    config = SynthesisConfig(
+        tokenizer_config=TokenizerConfig(lexicons=(), lexicon_data_policy="installed-only")
+    )
+    request = SynthesisRequest(
+        id="mixed-character-phonemes",
+        text="R2D2",
+        language="en-us",
+        tokens=(),
+        say_as=(SayAsSpan(0, 4, "characters"),),
+    )
+
+    prepared = PreparedG2PAdapter().phonemize(request, config)
+
+    assert [item.text for item in prepared.alignment_tokens] == ["R", "2", "D", "2"]
+    assert all(item.phonemes for item in prepared.alignment_tokens)
+    assert prepared.alignment_tokens[1].phonemes == prepared.alignment_tokens[3].phonemes
+
+
 def test_prepared_adapter_projects_character_span_before_kokoro_g2p() -> None:
     text = "Because someone called A R T finally."
     start = text.index("A R T")
@@ -173,6 +416,32 @@ def test_prepared_adapter_projects_parenthetical_characters_in_one_request() -> 
     ]
     assert prepared.text == text
     assert prepared.alignment_tokens[0].text == text
+
+
+def test_prepared_adapter_keeps_parentheses_outside_character_annotations() -> None:
+    request = SynthesisRequest(
+        id="wrapped-character-annotations",
+        text="(ID)",
+        language="en-us",
+        tokens=(),
+        say_as=(SayAsSpan(0, 4, "characters"),),
+    )
+    module = ShadowTextG2P()
+
+    prepared = PreparedG2PAdapter(module).phonemize(request, _config())
+
+    frontend_text, kwargs = module.calls[0]
+    annotations = kwargs["annotations"]
+    assert frontend_text == "(I D)"
+    assert [(item.text, item.start, item.end) for item in annotations] == [
+        ("I", 1, 2),
+        ("D", 3, 4),
+    ]
+    assert prepared.alignment_tokens[0].text == "(ID)"
+    assert (prepared.alignment_tokens[0].char_start, prepared.alignment_tokens[0].char_end) == (
+        0,
+        4,
+    )
 
 
 def test_parenthesized_characters_measure_and_synthesize_through_shared_projection() -> None:
@@ -245,7 +514,7 @@ def test_prepared_adapter_maps_overrides_tokens_and_alignment_around_projection(
 
     assert module.calls[0][0] == "A R T now"
     override = module.calls[0][1]["overrides"][0]
-    annotation = module.calls[0][1]["annotations"][0]
+    annotation = next(item for item in module.calls[0][1]["annotations"] if item.text == "now")
     assert (override.char_start, override.char_end) == (6, 9)
     assert (annotation.start, annotation.end, annotation.text) == (6, 9, "now")
     assert [(item.text, item.char_start, item.char_end) for item in prepared.alignment_tokens] == [
@@ -267,6 +536,12 @@ def test_prepared_adapter_joins_detached_possessive_and_maps_alignment_to_source
     prepared = PreparedG2PAdapter(module).phonemize(request, _config())
 
     assert module.calls[0][0] == "A R T's house"
+    annotations = module.calls[0][1]["annotations"]
+    assert [(item.text, item.start, item.end, item.tag) for item in annotations] == [
+        ("A", 0, 1, "CHARACTER"),
+        ("R", 2, 3, "CHARACTER"),
+        ("T", 4, 5, "CHARACTER"),
+    ]
     assert prepared.text == text
     assert [(item.text, item.char_start, item.char_end) for item in prepared.alignment_tokens] == [
         ("A R T 's", 0, 8),

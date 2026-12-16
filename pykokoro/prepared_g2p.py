@@ -10,7 +10,7 @@ from typing import Any
 from kokorog2p import OverrideSpan, TokenAnnotation
 
 from .constants import SUPPORTED_LANGUAGES
-from .exceptions import AlignmentError
+from .exceptions import AlignmentError, InvalidLinguisticTokensError
 from .frontend_contracts import require_frontend
 from .frontend_projection import FrontendTextProjection, project_frontend_text
 from .lexicon_data import create_g2p_with_lexphon_retry
@@ -56,17 +56,28 @@ class PreparedG2PAdapter:
         if profile is not None:
             require_frontend(profile.variant, allow_experimental=config.allow_experimental_frontend)
         language = segment.language
+        has_authoritative_annotations = bool(segment.tokens or segment.say_as)
         g2p = self._get_g2p_instance(
             language,
             config,
             tokenizer_config,
             profile,
-            use_spacy=False if segment.tokens else None,
+            use_spacy=False if has_authoritative_annotations else None,
         )
         overrides = tuple(
             self._to_override(item, projection) for item in segment.pronunciation_overrides
         )
-        annotations = tuple(self._to_annotation(item, projection) for item in segment.tokens)
+        ordinary_annotations = tuple(
+            self._to_annotation(item, projection)
+            for item in segment.tokens
+            if not self._is_suppressed_by_character_span(item, segment)
+        )
+        annotations = tuple(
+            sorted(
+                (*ordinary_annotations, *self._character_annotations(segment, projection)),
+                key=lambda item: item.start,
+            )
+        )
         routing = config.language_routing
         language_routing = (
             None
@@ -97,7 +108,7 @@ class PreparedG2PAdapter:
                     config,
                     tokenizer_config,
                     profile,
-                    use_spacy=False if segment.tokens else None,
+                    use_spacy=False if has_authoritative_annotations else None,
                 ),
             )
             phonemes = str(getattr(result, "phonemes", "") or "")
@@ -183,6 +194,40 @@ class PreparedG2PAdapter:
             language=value.language,
             morph=value.morph,
         )
+
+    @staticmethod
+    def _character_annotations(
+        segment: SynthesisSegment, projection: FrontendTextProjection
+    ) -> tuple[TokenAnnotation, ...]:
+        annotations: list[TokenAnnotation] = []
+        for span in segment.say_as:
+            for canonical_index in range(span.start, span.end):
+                character = segment.text[canonical_index]
+                if not (character.isascii() and character.isalnum()):
+                    continue
+                start, end = projection.map_canonical_span(canonical_index, canonical_index + 1)
+                annotations.append(
+                    TokenAnnotation(
+                        start=start,
+                        end=end,
+                        text=projection.frontend_text[start:end],
+                        tag="CHARACTER",
+                        lemma=character,
+                        language=segment.language,
+                    )
+                )
+        return tuple(annotations)
+
+    @staticmethod
+    def _is_suppressed_by_character_span(token: LinguisticToken, segment: SynthesisSegment) -> bool:
+        for span in segment.say_as:
+            if token.start < span.end and span.start < token.end:
+                if token.start < span.start or token.end > span.end:
+                    raise InvalidLinguisticTokensError(
+                        "linguistic token straddles a say_as characters span boundary"
+                    )
+                return True
+        return False
 
     @staticmethod
     def _alignment_token(value: Any, g2p_module: Any, target_model: str) -> G2PAlignmentToken:

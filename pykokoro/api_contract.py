@@ -31,6 +31,7 @@ class RequestApiContract:
     supports_voice_enrollment: bool = False
     supports_say_as: bool = False
     say_as_interpretations: tuple[str, ...] = ()
+    say_as_characters_semantics_version: int = 0
 
 
 def request_api_contract() -> RequestApiContract:
@@ -55,4 +56,5 @@ def request_api_contract() -> RequestApiContract:
         supports_voice_enrollment=True,
         supports_say_as=True,
         say_as_interpretations=("characters",),
+        say_as_characters_semantics_version=1,
     )

@@ -37,6 +37,7 @@ def test_request_api_contract_declares_stable_capabilities() -> None:
         supports_voice_enrollment=True,
         supports_say_as=True,
         say_as_interpretations=("characters",),
+        say_as_characters_semantics_version=1,
     )
     assert pykokoro.RequestApiContract is RequestApiContract
     assert pykokoro.RequestMeasure is not None
@@ -47,6 +48,7 @@ def test_request_api_contract_declares_stable_capabilities() -> None:
     assert contract.supports_voice_enrollment is True
     assert contract.supports_say_as is True
     assert contract.say_as_interpretations == ("characters",)
+    assert contract.say_as_characters_semantics_version == 1
     assert pykokoro.request_api_contract is request_api_contract
 
 
@@ -73,6 +75,7 @@ def test_request_api_contract_fields_remain_additive_for_positional_callers() ->
     assert legacy.supports_voice_enrollment is False
     assert legacy.supports_say_as is False
     assert legacy.say_as_interpretations == ()
+    assert legacy.say_as_characters_semantics_version == 0
 
 
 def test_request_api_contract_and_synthesizer_resolution_are_dependency_light() -> None:
@@ -103,6 +106,7 @@ assert contract.result_type == "RenderedSegment"
 assert contract.synthesizer_type == "KokoroSynthesizer"
 assert contract.supports_say_as is True
 assert contract.say_as_interpretations == ("characters",)
+assert contract.say_as_characters_semantics_version >= 1
 
 synthesizer = pykokoro.KokoroSynthesizer
 assert callable(synthesizer.prepare)

@@ -73,8 +73,16 @@ assert contract.measurement_method == "measure_request"
 assert contract.voice_enrollment_method == "enroll_voice"
 assert contract.supports_request_measurement and contract.supports_reference_voice
 assert contract.supports_say_as and contract.say_as_interpretations == ("characters",)
+assert contract.say_as_characters_semantics_version >= 1
 assert contract.supports_voice_enrollment
 ```
+
+`say_as_characters_semantics_version` is `1` when `say_as=characters` is enforced as
+per-character pronunciation intent in KokoroG2P. The guarantee means each controlled
+alphanumeric character receives its own character-name pronunciation through the active
+language frontend and lexicon. It is not merely a promise to insert spaces in frontend
+text. A value of `0` does not provide this semantic guarantee; the field is additive and
+does not change `REQUEST_API_VERSION`.
 
 The declaration is dependency-light: it does not initialize a G2P frontend, model
 registry, ONNX session, or audio backend. Resolving `pykokoro.KokoroSynthesizer` loads
