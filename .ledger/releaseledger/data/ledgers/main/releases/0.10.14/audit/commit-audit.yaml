@@ -1,0 +1,47 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 3
+release_version: 0.10.14
+git_base_ref: v0.10.13
+git_base_sha: 2267de8553f796b29b2d04675f4f4b5214caa0dd
+git_head_ref: HEAD
+git_head_sha: d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+git_range: 2267de8553f796b29b2d04675f4f4b5214caa0dd..d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+commit_count: 1
+rows:
+  - sha: d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+    source_ref: git:d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+    short_sha: d5c4070
+    changed_paths:
+      - .ledger/taskledger/_recovery/taskledger-layout6-to-layout7/558f99af67a6e850ff6a7e84db405b618a9589692749809d005795b93d1509cb.json
+      - docs/api_reference.md
+      - pykokoro/api_contract.py
+      - pykokoro/prepared_g2p.py
+      - tests/test_prepared_g2p_adapter.py
+      - tests/test_reference_frontend_parity.py
+      - tests/test_request_api_contract.py
+    stats:
+      files_changed: 7
+      insertions: 569
+      deletions: 7
+    inspected: true
+    inspected_paths:
+      - .ledger/taskledger/_recovery/taskledger-layout6-to-layout7/558f99af67a6e850ff6a7e84db405b618a9589692749809d005795b93d1509cb.json
+      - docs/api_reference.md
+      - pykokoro/api_contract.py
+      - pykokoro/prepared_g2p.py
+      - tests/test_prepared_g2p_adapter.py
+      - tests/test_reference_frontend_parity.py
+      - tests/test_request_api_contract.py
+    observed_behavior:
+      Character spans send individual ASCII alphanumeric character annotations to the
+      language frontend; overlapping tokens are suppressed or rejected at boundaries.
+      The API contract exposes the semantics version.
+    public_impact: public
+    decision: accepted
+    stale: false
+    evidence_subject: "feat: add says as characters pronunciation intent"
+    target_entry_id: entry-0001
+    notes: ""

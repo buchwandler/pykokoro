@@ -1,3 +1,8 @@
+[![PyPI - Version](https://img.shields.io/pypi/v/pykokoro)](https://pypi.org/project/pykokoro/)
+![PyPI - Python Version](https://img.shields.io/pypi/pyversions/pykokoro)
+![PyPI - Downloads](https://img.shields.io/pypi/dm/pykokoro)
+[![codecov](https://codecov.io/gh/buchwandler/pykokoro/graph/badge.svg?token=LqDTYKcl8j)](https://codecov.io/gh/buchwandler/pykokoro)
+
 # PyKokoro
 
 PyKokoro is a Kokoro speech-synthesis engine. It accepts prepared speech text and

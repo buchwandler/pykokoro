@@ -1,0 +1,33 @@
+schema: releaseledger.entry-batch.v1
+operation: create
+schema_version: 1
+object_type: release_entry_batch
+release_version: 0.10.14
+git_base_ref: 2267de8553f796b29b2d04675f4f4b5214caa0dd
+git_base_sha: 2267de8553f796b29b2d04675f4f4b5214caa0dd
+git_head_ref: d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+git_head_sha: d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+git_object_format: sha1
+include_merges: nontrivial
+entries:
+  - kind: added
+    summary:
+      "Added per-character pronunciation guarantees for say_as spans and a request API
+      semantics version"
+    status: accepted
+    source_refs:
+      - git:d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+    paths:
+      - .ledger/taskledger/_recovery/taskledger-layout6-to-layout7/558f99af67a6e850ff6a7e84db405b618a9589692749809d005795b93d1509cb.json
+      - docs/api_reference.md
+      - pykokoro/api_contract.py
+      - pykokoro/prepared_g2p.py
+      - tests/test_prepared_g2p_adapter.py
+      - tests/test_reference_frontend_parity.py
+      - tests/test_request_api_contract.py
+    sources:
+      - git:d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+    prs: []
+    issues: []
+    contributors:
+      - "@holgern"

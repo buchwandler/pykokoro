@@ -1,0 +1,21 @@
+rows:
+  - sha: d5c4070f554a5a5a7155b5be71f6d06e315e65b4
+    inspected: true
+    inspected_paths:
+      - .ledger/taskledger/_recovery/taskledger-layout6-to-layout7/558f99af67a6e850ff6a7e84db405b618a9589692749809d005795b93d1509cb.json
+      - docs/api_reference.md
+      - pykokoro/api_contract.py
+      - pykokoro/prepared_g2p.py
+      - tests/test_prepared_g2p_adapter.py
+      - tests/test_reference_frontend_parity.py
+      - tests/test_request_api_contract.py
+    observed_behavior:
+      "Character spans send individual ASCII alphanumeric character annotations to the
+      language frontend; overlapping tokens are suppressed or rejected at boundaries.
+      The API contract exposes the semantics version."
+    public_impact: public
+    decision: accepted
+    target_entry_key: null
+    target_entry_id: null
+    notes: ""
+    stale: false

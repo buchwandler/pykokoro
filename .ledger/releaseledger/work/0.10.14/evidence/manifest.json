@@ -1,0 +1,32 @@
+{
+  "candidate_count": 1,
+  "candidates": [
+    {
+      "additions": 569,
+      "deletions": 7,
+      "patch_file": "d5c4070f554a5a5a7155b5be71f6d06e315e65b4.patch",
+      "patch_sha256": "bc1250f6863952f45ebb60902d54024a252bd99d57d454dc97661d2c064c45b0",
+      "paths": [
+        ".ledger/taskledger/_recovery/taskledger-layout6-to-layout7/558f99af67a6e850ff6a7e84db405b618a9589692749809d005795b93d1509cb.json",
+        "docs/api_reference.md",
+        "pykokoro/api_contract.py",
+        "pykokoro/prepared_g2p.py",
+        "tests/test_prepared_g2p_adapter.py",
+        "tests/test_reference_frontend_parity.py",
+        "tests/test_request_api_contract.py"
+      ],
+      "sha": "d5c4070f554a5a5a7155b5be71f6d06e315e65b4",
+      "short_sha": "d5c4070",
+      "source_ref": "git:d5c4070f554a5a5a7155b5be71f6d06e315e65b4"
+    }
+  ],
+  "git_base_ref": "2267de8553f796b29b2d04675f4f4b5214caa0dd",
+  "git_base_sha": "2267de8553f796b29b2d04675f4f4b5214caa0dd",
+  "git_head_ref": "d5c4070f554a5a5a7155b5be71f6d06e315e65b4",
+  "git_head_sha": "d5c4070f554a5a5a7155b5be71f6d06e315e65b4",
+  "git_object_format": "sha1",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "0.10.14",
+  "schema_version": 1
+}
