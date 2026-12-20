@@ -26,6 +26,7 @@ from .reference_voice import ReferenceVoice
 from .runtime_protocol import KokoroInferenceRuntime
 from .short_sentence_handler import (
     SHORT_SENTENCE_META_KEY,
+    apply_sentence_ending_context,
     apply_short_sentence_mode,
     build_short_sentence_phrase_retry,
     cut_short_sentence_phrase_audio,
@@ -50,6 +51,8 @@ _SAMPLES_PER_FRAME = 600
 
 
 _AKINVOX_NARRATION_CONTEXT_KEY = "__akinvox_narration_context"
+
+_SENTENCE_ENDING_CONTEXT_META_KEY = "__sentence_ending_context"
 
 
 def _waveform_metrics(audio: np.ndarray) -> dict[str, float | int | bool]:
@@ -676,6 +679,7 @@ class AudioGenerator:
         random_seed: int | None = None,
         context_phonemizer: Callable[[str, str], Any] | None = None,
         audio_output_policy: AudioOutputPolicy = AudioOutputPolicy.PROCESSED,
+        enable_sentence_ending_context: bool = False,
     ) -> list[PhonemeSegment]:
         from .short_sentence_handler import is_segment_empty, is_segment_short
 
@@ -713,7 +717,27 @@ class AudioGenerator:
                 )
                 continue
 
-            if effective_config:
+            if (
+                enable_sentence_ending_context
+                and _allows_processed_features(audio_output_policy)
+                and not isinstance(
+                    (segment.engine_metadata or {}).get(_AKINVOX_NARRATION_CONTEXT_KEY), dict
+                )
+            ):
+                sentence_context = apply_sentence_ending_context(
+                    segment,
+                    phonemes,
+                    tokens,
+                    self._tokenizer.tokenize,
+                    context_phonemizer=context_phonemizer,
+                )
+                phonemes = sentence_context.phonemes
+                tokens = sentence_context.tokens
+                if sentence_context.metadata is not None:
+                    metadata = dict(segment.engine_metadata or {})
+                    metadata[_SENTENCE_ENDING_CONTEXT_META_KEY] = sentence_context.metadata
+                    segment = dataclasses.replace(segment, engine_metadata=metadata)
+            elif effective_config:
                 detection_segment = dataclasses.replace(segment, tokens=tokens)
                 if is_segment_short(detection_segment, effective_config):
                     short_sentence = apply_short_sentence_mode(
@@ -807,6 +831,15 @@ class AudioGenerator:
         for segment in segments:
             short_sentence_metadata = (segment.engine_metadata or {}).get(SHORT_SENTENCE_META_KEY)
             narration_context = (segment.engine_metadata or {}).get(_AKINVOX_NARRATION_CONTEXT_KEY)
+            sentence_context_metadata = (segment.engine_metadata or {}).get(
+                _SENTENCE_ENDING_CONTEXT_META_KEY
+            )
+            if (
+                trace is not None
+                and isinstance(sentence_context_metadata, dict)
+                and sentence_context_metadata.get("context_status") == "ready"
+            ):
+                trace.increment_counter("sentence_ending_context_attempted")
             if isinstance(narration_context, dict) and (
                 _requires_raw_sample_identity(audio_output_policy)
                 or isinstance(short_sentence_metadata, dict)
@@ -918,15 +951,29 @@ class AudioGenerator:
                 segment.raw_audio = audio
             else:
                 self._log_short_sentence_timestamps(segment, pred_dur)
-                segment.raw_audio = self._prepare_short_sentence_phrase_audio(
-                    segment,
-                    audio,
-                    segment_voice_style,
-                    speed,
-                    trace=trace,
-                    reference_voice=reference_voice,
-                    seed=seed,
-                )
+                if isinstance(sentence_context_metadata, dict):
+                    context_audio = self._prepare_sentence_ending_context_audio(
+                        segment,
+                        audio,
+                        segment_voice_style,
+                        speed,
+                        sentence_context_metadata,
+                        trace=trace,
+                        reference_voice=reference_voice,
+                        seed=seed,
+                    )
+                    segment.raw_audio = context_audio
+                    audio = context_audio
+                else:
+                    segment.raw_audio = self._prepare_short_sentence_phrase_audio(
+                        segment,
+                        audio,
+                        segment_voice_style,
+                        speed,
+                        trace=trace,
+                        reference_voice=reference_voice,
+                        seed=seed,
+                    )
 
             if self._waveform_validation != "off":
                 noise_detected, _ = _is_stationary_broadband_noise(audio)
@@ -1153,6 +1200,8 @@ class AudioGenerator:
         audio_length: int,
     ) -> list[WordTiming]:
         metadata = (segment.engine_metadata or {}).get(SHORT_SENTENCE_META_KEY)
+        if not isinstance(metadata, dict):
+            metadata = (segment.engine_metadata or {}).get(_SENTENCE_ENDING_CONTEXT_META_KEY)
         if isinstance(metadata, dict) and isinstance(metadata.get("timing_tokens"), list):
             raw_tokens = [
                 dict(token) for token in metadata["timing_tokens"] if isinstance(token, dict)
@@ -1259,6 +1308,10 @@ class AudioGenerator:
     ) -> None:
         short_sentence_metadata = (segment.engine_metadata or {}).get(SHORT_SENTENCE_META_KEY)
         if not isinstance(short_sentence_metadata, dict):
+            short_sentence_metadata = (segment.engine_metadata or {}).get(
+                _SENTENCE_ENDING_CONTEXT_META_KEY
+            )
+        if not isinstance(short_sentence_metadata, dict):
             return
         timing_tokens = short_sentence_metadata.get("timing_tokens")
         if not isinstance(timing_tokens, list):
@@ -1282,10 +1335,16 @@ class AudioGenerator:
         )
         if timing is None:
             if self._timestamp_support is False and not self._reported_missing_timestamp_output:
-                logger.warning(
-                    "ONNX inference returned no timing output; phrase-based short-sentence "
-                    "extraction requires timings. Falling back to wrap mode for this segment."
-                )
+                if short_sentence_metadata.get("kind") == "sentence-ending-context":
+                    logger.warning(
+                        "ONNX inference returned no timing output; sentence-ending context "
+                        "requires timings and will fall back to body-only synthesis."
+                    )
+                else:
+                    logger.warning(
+                        "ONNX inference returned no timing output; phrase-based short-sentence "
+                        "extraction requires timings. Falling back to wrap mode for this segment."
+                    )
                 self._reported_missing_timestamp_output = True
             short_sentence_metadata.setdefault("timing_failure_reason", "missing-duration-output")
             short_sentence_metadata.setdefault("failure_stage", "timing-token-build")
@@ -1350,6 +1409,88 @@ class AudioGenerator:
                 float(start_ts),
                 float(end_ts),
             )
+
+    def _prepare_sentence_ending_context_audio(
+        self,
+        segment: PhonemeSegment,
+        audio: np.ndarray,
+        voice_style: np.ndarray | None,
+        speed: float,
+        metadata: dict[str, object],
+        *,
+        trace: Trace | None = None,
+        reference_voice: ReferenceVoice | None = None,
+        seed: int | None = None,
+    ) -> np.ndarray:
+        if metadata.get("context_status") != "ready":
+            reason = metadata.get("fallback_reason", "context-preflight-failed")
+            self._record_sentence_ending_context_fallback(trace, segment, str(reason))
+            return audio
+
+        try:
+            cut_audio = cut_short_sentence_phrase_audio(audio, metadata)
+        except (IndexError, TypeError, ValueError) as exc:
+            metadata["cut_failure_reason"] = "unsafe-context-boundary"
+            metadata["cut_failure_detail"] = f"{type(exc).__name__}: {exc}"
+            cut_audio = None
+        if cut_audio is not None and cut_audio.size > 0:
+            left_cut = metadata.get("cut_left")
+            right_cut = metadata.get("cut_right")
+            if isinstance(left_cut, int) and isinstance(right_cut, int):
+                segment.word_timings = _crop_word_timings(segment.word_timings, left_cut, right_cut)
+            metadata["cut_applied"] = True
+            if trace is not None:
+                trace.increment_counter("sentence_ending_context_cut_applied")
+            return cut_audio
+
+        reason = metadata.get("cut_failure_reason", "unsafe-context-boundary")
+        body_phonemes = metadata.get("fallback_phonemes")
+        body_tokens = metadata.get("fallback_tokens")
+        if not isinstance(body_phonemes, str) or not isinstance(body_tokens, list):
+            raise ConfigurationError("sentence-ending context lacks a body-only fallback")
+        if any(not isinstance(token, int) or isinstance(token, bool) for token in body_tokens):
+            raise ConfigurationError("sentence-ending context has invalid body-only tokens")
+
+        engine_metadata = dict(segment.engine_metadata or {})
+        engine_metadata.pop(_SENTENCE_ENDING_CONTEXT_META_KEY, None)
+        segment.engine_metadata = engine_metadata or None
+        segment.phonemes = body_phonemes
+        segment.tokens = list(body_tokens)
+        segment.word_timings = []
+        self._record_sentence_ending_context_fallback(trace, segment, str(reason))
+
+        fallback_kwargs: dict[str, Any] = {
+            "attempt_kind": "fallback",
+            "tokens": segment.tokens or None,
+            "seed": seed,
+            "reference_voice": reference_voice,
+            "language": segment.lang,
+        }
+        if trace is not None:
+            fallback_kwargs["trace"] = trace
+        fallback_audio, fallback_timing = self._run_voice_conditioned_onnx(
+            body_phonemes,
+            voice_style,
+            speed,
+            **fallback_kwargs,
+        )
+        segment.word_timings = self._map_pred_dur_to_word_timings(
+            segment, fallback_timing, len(fallback_audio)
+        )
+        return fallback_audio
+
+    @staticmethod
+    def _record_sentence_ending_context_fallback(
+        trace: Trace | None, segment: PhonemeSegment, reason: str
+    ) -> None:
+        message = (
+            f"Sentence-ending context fell back to body-only for request "
+            f"{segment.segment_id!r}: {reason}"
+        )
+        logger.warning("%s", message)
+        if trace is not None:
+            trace.increment_counter("sentence_ending_context_body_only_fallback")
+            trace.warnings.append(message)
 
     def _prepare_short_sentence_phrase_audio(
         self,

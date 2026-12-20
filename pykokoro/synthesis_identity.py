@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .reference_voice import ReferenceVoice
-from .synthesis_config import SynthesisConfig
+from .synthesis_config import SynthesisConfig, _uses_sentence_ending_context
 from .voice_level import default_voice_calibration
 from .voice_manager import VoiceBlend
 from .voice_pack import KokoroVoicePack
@@ -73,6 +73,8 @@ class SynthesisIdentity:
     calibration_dataset: str | None
     calibration_sha256: str | None
     say_as: tuple[tuple[int, int, str, str | None, str | None], ...] = ()
+
+    sentence_ending_context: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-safe representation without transient filesystem paths."""
@@ -172,4 +174,7 @@ def build_synthesis_identity(
         calibration_dataset=calibration_dataset,
         calibration_sha256=calibration_sha256,
         say_as=say_as_identity,
+        sentence_ending_context=_uses_sentence_ending_context(
+            config, language=language, voice=voice
+        ),
     )

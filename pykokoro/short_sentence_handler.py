@@ -617,7 +617,7 @@ def cut_short_sentence_phrase_audio(
 ) -> np.ndarray | None:
     """Cut phrase-generated short sentence audio using the configured cutter."""
     kind = metadata.get("kind")
-    if kind not in {"phrase", "randomized-phrase"}:
+    if kind not in {"phrase", "randomized-phrase", "sentence-ending-context"}:
         return audio
     if audio.size == 0:
         return audio
@@ -667,6 +667,77 @@ def build_short_sentence_phrase_retry(
         timing_tokens=timing_tokens,
     )
     return ShortSentenceApplication(phrase_phonemes, phrase_tokens, metadata)
+
+
+def apply_sentence_ending_context(
+    segment: PhonemeSegment,
+    phonemes: str,
+    tokens: list[int],
+    tokenize: Callable[[str], list[int]],
+    context_phonemizer: Callable[[str, str], Any] | None = None,
+) -> ShortSentenceApplication:
+    """Prepare an opt-in synthetic continuation with target-only timing metadata."""
+    phrase_template = "{segment} The next scene begins now."
+    try:
+        phrase_result = phonemize_short_sentence_phrase(
+            segment,
+            phrase_template,
+            context_phonemizer=context_phonemizer,
+            tokenize=tokenize,
+        )
+        context_phonemes, context_tokens, timing_tokens = _coerce_phrase_result(phrase_result)
+    except (RuntimeError, TypeError, ValueError, KeyError) as exc:
+        logger.warning("Sentence-ending context phonemization failed for %r: %s", segment.text, exc)
+        return ShortSentenceApplication(
+            phonemes,
+            tokens,
+            {
+                "kind": "sentence-ending-context",
+                "mode": "sentence-ending-context",
+                "context_status": "body-only",
+                "fallback_reason": "context-phonemization-failed",
+            },
+        )
+
+    if not isinstance(context_phonemes, str) or not context_phonemes.strip() or not context_tokens:
+        return ShortSentenceApplication(
+            phonemes,
+            tokens,
+            {
+                "kind": "sentence-ending-context",
+                "mode": "sentence-ending-context",
+                "context_status": "body-only",
+                "fallback_reason": "context-phonemization-empty",
+            },
+        )
+
+    if len(context_tokens) > MAX_PHONEME_LENGTH:
+        return ShortSentenceApplication(
+            phonemes,
+            tokens,
+            {
+                "kind": "sentence-ending-context",
+                "mode": "sentence-ending-context",
+                "context_status": "body-only",
+                "fallback_reason": "context-token-capacity-exceeded",
+                "generated_token_count": len(context_tokens),
+            },
+        )
+
+    metadata = _build_short_sentence_metadata(
+        mode_name="sentence-ending-context",
+        mode=PhraseResolveMode(cutter="timestamp-adaptive"),
+        original_token_count=len(tokens),
+        generated_token_count=len(context_tokens),
+        phrase_template=phrase_template,
+        phrase_language=segment.lang,
+        phrase_terminal_form=_terminal_form(segment.text),
+        timing_tokens=timing_tokens,
+        fallback_phonemes=phonemes,
+        fallback_tokens=list(tokens),
+    )
+    metadata.update({"kind": "sentence-ending-context", "context_status": "ready"})
+    return ShortSentenceApplication(context_phonemes, context_tokens, metadata)
 
 
 def _select_phrase_template(

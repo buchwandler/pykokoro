@@ -167,6 +167,13 @@ internally, but the result text and word timings remain aligned to the original 
 The `RenderedSegment.short_sentence_mode` field reports the mode used without exposing
 the context.
 
+## Sentence-final context for AV_brody
+
+This experimental feature is separate from short-sentence handling. It is an explicit
+opt-in, disabled by default, and currently scoped to English AKinVox `AV_brody`. See
+[sentence-ending context](sentence_ending_context.md) for its evidence gate, RAW
+behavior, fallback diagnostics, limitations, and downstream compatibility.
+
 ## Short-sentence modes
 
 This feature is off unless enabled through `ShortSentenceConfig` or

@@ -48,6 +48,24 @@ def _requires_raw_sample_identity(policy: AudioOutputPolicy) -> bool:
     return policy is AudioOutputPolicy.RAW
 
 
+def _uses_sentence_ending_context(
+    config: SynthesisConfig,
+    *,
+    language: str,
+    voice: str | VoiceBlend | KokoroVoicePack | ReferenceVoice | None,
+) -> bool:
+    language_code = language.strip().lower().replace("_", "-").split("-", 1)[0]
+    return (
+        config.generation.enable_sentence_ending_context
+        and config.audio_output_policy is not AudioOutputPolicy.RAW
+        and config.model_source == "github"
+        and config.model_variant == "akinvox-multispeaker-v1"
+        and language_code == "en"
+        and isinstance(voice, str)
+        and voice == "AV_brody"
+    )
+
+
 if TYPE_CHECKING:
     from .tokenizer import TokenizerConfig
 

@@ -13,17 +13,20 @@ def test_generation_config_defaults_and_request_controls() -> None:
     assert config.lang is None
     assert config.random_seed is None
     assert config.enable_short_sentence is None
+    assert config.enable_sentence_ending_context is False
 
     configured = GenerationConfig(
         speed=1.5,
         lang="en-gb",
         random_seed=42,
         enable_short_sentence=True,
+        enable_sentence_ending_context=True,
     )
     assert configured.speed == 1.5
     assert configured.lang == "en-gb"
     assert configured.random_seed == 42
     assert configured.enable_short_sentence is True
+    assert configured.enable_sentence_ending_context is True
 
 
 def test_generation_config_rejects_invalid_speed() -> None:
@@ -39,6 +42,8 @@ def test_generation_config_validates_language_seed_and_short_sentence() -> None:
         GenerationConfig(random_seed=True)
     with pytest.raises(ValueError, match="enable_short_sentence"):
         GenerationConfig(enable_short_sentence=1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="enable_sentence_ending_context"):
+        GenerationConfig(enable_sentence_ending_context=1)  # type: ignore[arg-type]
 
 
 def test_generation_config_is_immutable() -> None:

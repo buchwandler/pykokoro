@@ -36,6 +36,53 @@ def test_resolved_synthesis_identity_is_stable_and_output_sensitive() -> None:
     assert len(base.cache_key) == 64
 
 
+def test_sentence_ending_context_identity_is_effective_and_voice_scoped() -> None:
+    config = SynthesisConfig(
+        generation=GenerationConfig(enable_sentence_ending_context=True),
+        model_source="github",
+        model_variant="akinvox-multispeaker-v1",
+    )
+    resolved = resolve_synthesis_config(config, language="en-us", voice="AV_brody")
+    enabled = build_synthesis_identity(resolved, language="en-us", voice=resolved.voice)
+
+    disabled_config = SynthesisConfig(
+        generation=GenerationConfig(enable_sentence_ending_context=False),
+        model_source="github",
+        model_variant="akinvox-multispeaker-v1",
+    )
+    disabled_resolved = resolve_synthesis_config(
+        disabled_config, language="en-us", voice="AV_brody"
+    )
+    disabled = build_synthesis_identity(
+        disabled_resolved, language="en-us", voice=disabled_resolved.voice
+    )
+
+    other_resolved = resolve_synthesis_config(config, language="en-us", voice="AV_ariala")
+    other = build_synthesis_identity(other_resolved, language="en-us", voice=other_resolved.voice)
+
+    assert enabled.sentence_ending_context is True
+    assert disabled.sentence_ending_context is False
+    assert other.sentence_ending_context is False
+    assert enabled.cache_key != disabled.cache_key
+    other_disabled_config = SynthesisConfig(
+        generation=GenerationConfig(enable_sentence_ending_context=False),
+        model_source="github",
+        model_variant="akinvox-multispeaker-v1",
+    )
+    other_disabled_resolved = resolve_synthesis_config(
+        other_disabled_config, language="en-us", voice="AV_ariala"
+    )
+    other_disabled = build_synthesis_identity(
+        other_disabled_resolved, language="en-us", voice=other_disabled_resolved.voice
+    )
+
+    assert enabled.sentence_ending_context is True
+    assert disabled.sentence_ending_context is False
+    assert other.sentence_ending_context is False
+    assert enabled.cache_key != disabled.cache_key
+    assert other.cache_key == other_disabled.cache_key
+
+
 def test_synthesis_identity_includes_semantic_say_as_values() -> None:
     first = _identity(say_as=(SayAsSpan(0, 3, "characters"),))
     same = _identity(say_as=(SayAsSpan(0, 3, "characters"),))

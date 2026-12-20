@@ -29,6 +29,12 @@ from pykokoro import (
 )
 
 config = SynthesisConfig(voice="af_sarah", generation=GenerationConfig(lang="en-us"))
+sentence_ending_context_config = SynthesisConfig(
+    voice="AV_brody",
+    model_source="github",
+    model_variant="akinvox-multispeaker-v1",
+    generation=GenerationConfig(lang="en-us", enable_sentence_ending_context=True),
+)
 request = SynthesisSegment("line-1", "Hello.", "en-us", voice="af_sarah")
 raw_config = SynthesisConfig(audio_output_policy=AudioOutputPolicy.RAW)
 preserve_silence_config = SynthesisConfig(audio_output_policy=AudioOutputPolicy.PRESERVE_SILENCE)
@@ -84,4 +90,6 @@ assert_type(inno_enroller, VoiceEnrollerSpec)
 assert_type(enrolled_voice, KokoroVoicePack | ReferenceVoice)
 assert_type(request, SynthesisSegment)
 assert_type(config, SynthesisConfig)
+assert_type(sentence_ending_context_config, SynthesisConfig)
+assert_type(sentence_ending_context_config.generation.enable_sentence_ending_context, bool)
 assert_type(measurement, RequestMeasure)

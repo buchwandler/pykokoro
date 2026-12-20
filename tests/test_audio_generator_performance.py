@@ -7,9 +7,13 @@ import numpy as np
 import pytest
 
 from pykokoro import AudioOutputPolicy
-from pykokoro.audio_generator import AudioGenerator
-from pykokoro.short_sentence_handler import ShortSentenceConfig
-from pykokoro.types import G2PAlignmentToken, PhonemeSegment, Trace
+from pykokoro.audio_generator import _SENTENCE_ENDING_CONTEXT_META_KEY, AudioGenerator
+from pykokoro.short_sentence_handler import (
+    MAX_PHONEME_LENGTH,
+    ShortSentenceConfig,
+    apply_sentence_ending_context,
+)
+from pykokoro.types import G2PAlignmentToken, PhonemeSegment, Trace, WordTiming
 from pykokoro.voice_level import VoiceLevelConfig
 
 
@@ -61,15 +65,103 @@ class _ContextSession:
     def __init__(self, responses: list[tuple[int, list[float] | None]]) -> None:
         self.responses = responses
         self.calls: list[tuple[list[int], str | None]] = []
+        self.seeds: list[int | None] = []
 
     def infer(self, token_ids, *, style, speed, seed=None, language=None):
-        _ = style, speed, seed
+        _ = style, speed
         self.calls.append((list(token_ids), language))
+        self.seeds.append(seed)
         audio_length, timings = self.responses[len(self.calls) - 1]
         return SimpleNamespace(
             audio=np.arange(audio_length, dtype=np.float32),
             timings=None if timings is None else np.asarray(timings, dtype=np.float32),
         )
+
+
+def test_sentence_ending_context_application_checks_capacity(monkeypatch) -> None:
+    segment = PhonemeSegment(
+        id="ending",
+        segment_id="request",
+        phoneme_id=0,
+        text="gold.",
+        phonemes="body-phonemes",
+        tokens=[1, 2],
+        lang="en-us",
+    )
+    monkeypatch.setattr(
+        "pykokoro.short_sentence_handler.phonemize_short_sentence_phrase",
+        lambda *_args, **_kwargs: ("context-phonemes", [3, 4, 5], [{"text": "gold"}]),
+    )
+
+    application = apply_sentence_ending_context(
+        segment, segment.phonemes, segment.tokens, lambda _phonemes: [1, 2]
+    )
+
+    assert application.phonemes == "context-phonemes"
+    assert application.tokens == [3, 4, 5]
+    assert application.metadata is not None
+    assert application.metadata["kind"] == "sentence-ending-context"
+    assert application.metadata["context_status"] == "ready"
+    assert application.metadata["cutter"] == "timestamp-adaptive"
+    assert application.metadata["fallback_phonemes"] == "body-phonemes"
+    assert application.metadata["fallback_tokens"] == [1, 2]
+
+    monkeypatch.setattr(
+        "pykokoro.short_sentence_handler.phonemize_short_sentence_phrase",
+        lambda *_args, **_kwargs: ("", [], []),
+    )
+    empty_fallback = apply_sentence_ending_context(
+        segment, segment.phonemes, segment.tokens, lambda _phonemes: [1, 2]
+    )
+    assert empty_fallback.phonemes == "body-phonemes"
+    assert empty_fallback.metadata is not None
+    assert empty_fallback.metadata["fallback_reason"] == "context-phonemization-empty"
+
+    monkeypatch.setattr(
+        "pykokoro.short_sentence_handler.phonemize_short_sentence_phrase",
+        lambda *_args, **_kwargs: ("too-long", list(range(MAX_PHONEME_LENGTH + 1)), []),
+    )
+    capacity_fallback = apply_sentence_ending_context(
+        segment, segment.phonemes, segment.tokens, lambda _phonemes: [1, 2]
+    )
+
+    assert capacity_fallback.phonemes == "body-phonemes"
+    assert capacity_fallback.tokens == [1, 2]
+    assert capacity_fallback.metadata is not None
+    assert capacity_fallback.metadata["context_status"] == "body-only"
+    assert capacity_fallback.metadata["fallback_reason"] == "context-token-capacity-exceeded"
+
+
+def test_sentence_ending_context_capacity_fallback_keeps_body_inference(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "pykokoro.short_sentence_handler.phonemize_short_sentence_phrase",
+        lambda *_args, **_kwargs: ("too-long", list(range(MAX_PHONEME_LENGTH + 1)), []),
+    )
+    session = _ContextSession([(600, [1.0, 2.0])])
+    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
+    segment = PhonemeSegment(
+        id="ending:phoneme:0",
+        segment_id="ending",
+        phoneme_id=0,
+        text="The ferry docked.",
+        phonemes="body-phonemes",
+        tokens=[1, 2],
+        lang="en-us",
+    )
+
+    prepared = generator._preprocess_segments([segment], None, enable_sentence_ending_context=True)
+    trace = Trace()
+    result = generator._generate_raw_audio_segments(
+        prepared, np.zeros((2, 256), dtype=np.float32), 1.0, trace
+    )
+
+    assert session.calls == [([1, 2], "en-us")]
+    assert result[0].phonemes == "body-phonemes"
+    assert result[0].raw_audio is not None
+    assert result[0].raw_audio.size == 600
+    assert trace.counters["sentence_ending_context_body_only_fallback"] == 1
+    assert trace.counters.get("sentence_ending_context_attempted", 0) == 0
+    assert any("context-token-capacity-exceeded" in warning for warning in trace.warnings)
 
 
 def _narration_context_segment() -> PhonemeSegment:
@@ -496,6 +588,240 @@ def _phrase_metadata(*, cutter: str = "energy-valley", valid: bool = True) -> di
         "fallback_phonemes": "—abc—",
         "fallback_tokens": [1, 2, 3],
     }
+
+
+def _sentence_context_segment(metadata: dict[str, object]) -> PhonemeSegment:
+    return PhonemeSegment(
+        id="ending:phoneme:0",
+        segment_id="ending",
+        phoneme_id=0,
+        text="The ferry docked.",
+        phonemes="context-phonemes",
+        tokens=[1, 2, 3],
+        lang="en-us",
+        engine_metadata={_SENTENCE_ENDING_CONTEXT_META_KEY: metadata},
+    )
+
+
+def test_sentence_ending_context_cuts_within_timed_target_boundaries() -> None:
+    metadata = _phrase_metadata(cutter="timestamp-adaptive")
+    metadata.update(
+        {
+            "kind": "sentence-ending-context",
+            "context_status": "ready",
+            "fallback_phonemes": "body-phonemes",
+            "fallback_tokens": [9],
+        }
+    )
+    session = _ContextSession([(4000, [1.0, 2.0, 3.0])])
+    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
+    trace = Trace()
+
+    result = generator._generate_raw_audio_segments(
+        [_sentence_context_segment(metadata)],
+        np.zeros((2, 256), dtype=np.float32),
+        1.0,
+        trace,
+        seed=42,
+    )
+
+    audio = result[0].raw_audio
+    assert audio is not None
+    assert session.calls == [([1, 2, 3], "en-us")]
+    assert session.seeds == [42]
+    assert 0 < audio.size < 4000
+    assert audio.min() >= 600
+    assert audio.max() < 3400
+    assert metadata["cut_applied"] is True
+    assert trace.counters["sentence_ending_context_cut_applied"] == 1
+    assert trace.counters["sentence_ending_context_attempted"] == 1
+    assert trace.counters.get("sentence_ending_context_body_only_fallback", 0) == 0
+
+
+def test_sentence_ending_context_crop_preserves_terminal_audio_only() -> None:
+    class MarkedSession(_ContextSession):
+        def infer(self, token_ids, *, style, speed, seed=None, language=None):
+            result = super().infer(
+                token_ids, style=style, speed=speed, seed=seed, language=language
+            )
+            audio = np.zeros(result.audio.size, dtype=np.float32)
+            audio[:600] = 2.0
+            audio[1600:2300] = 0.25
+            audio[2300:2400] = 0.75
+            audio[3400:] = 3.0
+            return SimpleNamespace(audio=audio, timings=result.timings)
+
+    metadata = _phrase_metadata(cutter="timestamp-adaptive")
+    metadata.update(
+        {
+            "kind": "sentence-ending-context",
+            "context_status": "ready",
+            "fallback_phonemes": "body-phonemes",
+            "fallback_tokens": [9],
+        }
+    )
+    session = MarkedSession([(4000, [1.0, 2.0, 3.0])])
+    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
+
+    result = generator._generate_raw_audio_segments(
+        [_sentence_context_segment(metadata)], np.zeros((2, 256), dtype=np.float32), 1.0
+    )
+
+    audio = result[0].raw_audio
+    assert audio is not None
+    assert audio.size < 4000
+    assert audio.min() >= 0.0
+    assert audio.max() < 1.0
+    assert np.any(audio == 0.75)
+
+
+def test_sentence_ending_context_word_timings_are_target_only_and_rebased() -> None:
+    timing_tokens = [
+        {
+            "text": text,
+            "phonemes": text,
+            "whitespace": " ",
+            "is_target": is_target,
+            "char_start": char_start,
+            "char_end": char_end,
+            "model_token_count": 1,
+            "model_span_token_count": 1,
+        }
+        for text, char_start, char_end, is_target in (
+            ("The", 0, 3, True),
+            ("ferry", 4, 9, True),
+            ("docked.", 10, 17, True),
+            ("The", None, None, False),
+            ("scene", None, None, False),
+        )
+    ]
+    segment = PhonemeSegment(
+        id="ending:phoneme:1",
+        segment_id="ending",
+        phoneme_id=1,
+        text="The ferry docked.",
+        phonemes="context-phonemes",
+        tokens=[1, 2, 3, 4, 5],
+        lang="en-us",
+        char_start=100,
+        char_end=117,
+        engine_metadata={_SENTENCE_ENDING_CONTEXT_META_KEY: {"timing_tokens": timing_tokens}},
+    )
+    generator, _ = _generator(inference_cache_enabled=False)
+
+    timings = generator._map_pred_dur_to_word_timings(
+        segment, np.asarray([0, 0.01, 0.02, 0.03, 0.02, 0.01, 0], dtype=np.float32), 4000
+    )
+
+    assert [timing.text for timing in timings] == ["The", "ferry", "docked."]
+    assert [(timing.char_start, timing.char_end) for timing in timings] == [
+        (100, 103),
+        (104, 109),
+        (110, 117),
+    ]
+    assert all(
+        left.end_sample <= right.start_sample
+        for left, right in zip(timings, timings[1:], strict=False)
+    )
+
+
+def test_sentence_ending_context_crop_rebases_target_word_timings() -> None:
+    metadata = _phrase_metadata(cutter="timestamp-adaptive")
+    metadata.update(
+        {
+            "kind": "sentence-ending-context",
+            "context_status": "ready",
+            "fallback_phonemes": "body-phonemes",
+            "fallback_tokens": [9],
+        }
+    )
+    segment = _sentence_context_segment(metadata)
+    segment.word_timings = [WordTiming("dock", 12, 16, 1600, 2400, segment.id)]
+    generator = AudioGenerator(_ContextSession([]), _Tokenizer(), inference_cache_enabled=False)
+    audio = np.arange(4000, dtype=np.float32)
+    trace = Trace()
+
+    cropped = generator._prepare_sentence_ending_context_audio(
+        segment, audio, np.zeros((2, 256), dtype=np.float32), 1.0, metadata, trace=trace
+    )
+
+    left_cut = metadata["cut_left"]
+    right_cut = metadata["cut_right"]
+    assert isinstance(left_cut, int) and isinstance(right_cut, int)
+    assert cropped.size == right_cut - left_cut
+    assert segment.text == "The ferry docked."
+    assert segment.phonemes == "context-phonemes"
+    assert _SENTENCE_ENDING_CONTEXT_META_KEY in (segment.engine_metadata or {})
+    assert len(segment.word_timings) == 1
+    timing = segment.word_timings[0]
+    assert timing.text == "dock"
+    assert timing.char_start == 12 and timing.char_end == 16
+    assert timing.start_sample == max(0, 1600 - left_cut)
+    assert timing.end_sample == min(cropped.size, 2400 - left_cut)
+    assert trace.counters["sentence_ending_context_cut_applied"] == 1
+
+
+def test_sentence_ending_context_cut_errors_fall_back_to_body_only(monkeypatch) -> None:
+    metadata = _phrase_metadata(cutter="timestamp-adaptive")
+    metadata.update(
+        {
+            "kind": "sentence-ending-context",
+            "context_status": "ready",
+            "fallback_phonemes": "body-phonemes",
+            "fallback_tokens": [9],
+        }
+    )
+
+    def fail_cut(*_args, **_kwargs):
+        raise IndexError("invalid boundary window")
+
+    monkeypatch.setattr("pykokoro.audio_generator.cut_short_sentence_phrase_audio", fail_cut)
+    session = _ContextSession([(4000, [1.0, 2.0, 3.0]), (600, [1.0])])
+    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
+    trace = Trace()
+
+    result = generator._generate_raw_audio_segments(
+        [_sentence_context_segment(metadata)], np.zeros((2, 256), dtype=np.float32), 1.0, trace
+    )
+
+    assert session.calls == [([1, 2, 3], "en-us"), ([9], "en-us")]
+    assert result[0].raw_audio is not None
+    assert result[0].raw_audio.size == 600
+    assert trace.counters["sentence_ending_context_body_only_fallback"] == 1
+    assert trace.counters["sentence_ending_context_attempted"] == 1
+    assert any("unsafe-context-boundary" in warning for warning in trace.warnings)
+
+
+def test_sentence_ending_context_unsafe_cut_rerenders_body_only() -> None:
+    metadata = _phrase_metadata(cutter="timestamp-adaptive", valid=False)
+    metadata.update(
+        {
+            "kind": "sentence-ending-context",
+            "context_status": "ready",
+            "fallback_phonemes": "body-phonemes",
+            "fallback_tokens": [9],
+        }
+    )
+    session = _ContextSession([(4000, [1.0, 2.0, 3.0]), (600, [1.0])])
+    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
+    trace = Trace()
+    segment = _sentence_context_segment(metadata)
+
+    result = generator._generate_raw_audio_segments(
+        [segment], np.zeros((2, 256), dtype=np.float32), 1.0, trace, seed=42
+    )
+
+    audio = result[0].raw_audio
+    assert audio is not None
+    assert session.calls == [([1, 2, 3], "en-us"), ([9], "en-us")]
+    assert session.seeds == [42, 42]
+    np.testing.assert_array_equal(audio, np.arange(600, dtype=np.float32))
+    assert result[0].phonemes == "body-phonemes"
+    assert result[0].tokens == [9]
+    assert _SENTENCE_ENDING_CONTEXT_META_KEY not in (result[0].engine_metadata or {})
+    assert trace.counters["sentence_ending_context_body_only_fallback"] == 1
+    assert trace.counters["sentence_ending_context_attempted"] == 1
+    assert any("body-only" in warning for warning in trace.warnings)
 
 
 @pytest.mark.parametrize(

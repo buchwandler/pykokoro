@@ -238,6 +238,11 @@ to apply its own default; an explicit integer requests that seed where supported
 Short-sentence handling is disabled unless explicitly enabled with `ShortSentenceConfig`
 or `GenerationConfig.enable_short_sentence`.
 
+Sentence-ending context for English AKinVox `AV_brody` is a separate experimental
+feature, disabled by default with `GenerationConfig.enable_sentence_ending_context`. See
+[sentence-ending context](sentence_ending_context.md) for scope, diagnostics, fallback
+behavior, and limitations.
+
 ## Voice blending and calibration
 
 ```{eval-rst}

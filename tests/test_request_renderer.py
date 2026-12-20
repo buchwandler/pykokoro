@@ -43,6 +43,7 @@ class FakeBackend:
         self.audio = np.asarray([0.25, -0.25, 0.5], dtype=np.float32)
         self.postprocess_transform = lambda audio: audio
         self.preprocess_policy: AudioOutputPolicy | None = None
+        self.sentence_ending_context_enabled: bool | None = None
         self.generation_policy: AudioOutputPolicy | None = None
 
     def resolve_voice_style(self, voice: str) -> str:
@@ -52,6 +53,7 @@ class FakeBackend:
         self.preprocessed = segments
         self.context_phonemizer = kwargs["context_phonemizer"]
         self.preprocess_policy = kwargs["audio_output_policy"]
+        self.sentence_ending_context_enabled = kwargs["enable_sentence_ending_context"]
         return segments
 
     def generate_raw_audio_segments(self, segments, voice_style, speed, **kwargs):
@@ -100,6 +102,46 @@ def test_raw_policy_disables_akinvox_narration_context_selection() -> None:
         2,
     )
     assert OnnxRequestRenderer._akinvox_narration_context_counts(request, raw_config) is None
+
+
+@pytest.mark.parametrize(
+    ("voice", "phonemes", "policy", "expected"),
+    [
+        ("AV_brody", None, AudioOutputPolicy.PROCESSED, True),
+        ("AV_ariala", None, AudioOutputPolicy.PROCESSED, False),
+        ("AV_brody", "caller-phonemes", AudioOutputPolicy.PROCESSED, False),
+        ("AV_brody", None, AudioOutputPolicy.RAW, False),
+    ],
+)
+def test_renderer_scopes_sentence_ending_context_selection(
+    voice: str,
+    phonemes: str | None,
+    policy: AudioOutputPolicy,
+    expected: bool,
+) -> None:
+    backend = FakeBackend()
+    renderer = OnnxRequestRenderer(FakeG2PAdapter(), backend_factory=lambda _config: backend)
+    request = SynthesisSegment("ending-selection", "Hello", "en-us", voice=voice, phonemes=phonemes)
+    prepared = PreparedSynthesis(
+        request_id=request.id,
+        text=request.text,
+        language=request.language,
+        voice=voice,
+        phonemes="body-phonemes",
+        token_ids=(1, 2, 3),
+    )
+    config = dataclasses.replace(
+        _config(),
+        voice=voice,
+        model_variant="akinvox-multispeaker-v1",
+        generation=GenerationConfig(lang="en-us", enable_sentence_ending_context=True),
+        audio_output_policy=policy,
+        return_trace=True,
+    )
+
+    renderer.render(prepared, request, config)
+
+    assert backend.sentence_ending_context_enabled is expected
 
 
 def _render_audio_with_policy(backend: FakeBackend, policy: AudioOutputPolicy):

@@ -11,12 +11,13 @@ from .exceptions import ConfigurationError
 
 @dataclass(frozen=True, slots=True)
 class GenerationConfig:
-    """Acoustic speed, default language, and short-sentence inference settings."""
+    """Acoustic speed, default language, and explicit inference feature overrides."""
 
     speed: float = 1.0
     lang: str | None = None
     random_seed: int | None = None
     enable_short_sentence: bool | None = None
+    enable_sentence_ending_context: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.speed, bool) or not isinstance(self.speed, Real):
@@ -33,3 +34,5 @@ class GenerationConfig:
             self.enable_short_sentence, bool
         ):
             raise ValueError("enable_short_sentence must be a boolean or None")
+        if not isinstance(self.enable_sentence_ending_context, bool):
+            raise ValueError("enable_sentence_ending_context must be a boolean")

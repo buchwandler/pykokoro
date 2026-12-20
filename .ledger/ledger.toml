@@ -16,3 +16,14 @@ root = "../ledger"
 
 [ledgers.taskledger.mounts.indexes]
 storage = "cache"
+
+[ledgers.conceptledger.mounts.data]
+storage = "external"
+root = "../ledger"
+
+[ledgers.conceptledger.mounts.work]
+storage = "cache"
+
+[ledgers.planledger.mounts.data]
+storage = "external"
+root = "../ledger"

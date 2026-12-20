@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import replace
@@ -32,6 +33,7 @@ from .synthesis_config import (
     _allows_processed_features,
     _forbids_silence_trim,
     _requires_raw_sample_identity,
+    _uses_sentence_ending_context,
     resolve_synthesis_config,
 )
 from .synthesis_identity import build_synthesis_identity
@@ -45,6 +47,8 @@ from .types import (
 from .voice_enrollment import InnoEnrollmentOptions
 from .voice_level import VoiceLevelConfig, resolve_voice_level_application
 from .voice_pack import KokoroVoicePack
+
+logger = logging.getLogger(__name__)
 
 _AKINVOX_NARRATION_CONTEXT_KEY = "__akinvox_narration_context"
 
@@ -131,6 +135,23 @@ class OnnxRequestRenderer:
             if resolved.return_trace or _requires_raw_sample_identity(resolved.audio_output_policy)
             else None
         )
+        use_sentence_ending_context = _uses_sentence_ending_context(
+            resolved, language=request.language, voice=resolved.voice
+        )
+        if use_sentence_ending_context and (
+            request.phonemes is not None
+            or request.pronunciation_overrides
+            or request.tokens
+            or request.say_as
+        ):
+            message = (
+                "Sentence-ending context skipped because the request contains explicit "
+                "phonemes or source-aligned pronunciation metadata"
+            )
+            logger.warning("%s for request %r", message, request.id)
+            if trace is not None:
+                trace.warnings.append(message)
+            use_sentence_ending_context = False
         if trace is not None:
             if request.say_as:
                 projection = project_frontend_text(request.text, request.say_as)
@@ -223,6 +244,7 @@ class OnnxRequestRenderer:
                 random_seed=resolved.generation.random_seed,
                 context_phonemizer=context_phonemizer,
                 audio_output_policy=resolved.audio_output_policy,
+                enable_sentence_ending_context=use_sentence_ending_context,
             ),
             operation="preprocess_segments",
             stage="inference",
