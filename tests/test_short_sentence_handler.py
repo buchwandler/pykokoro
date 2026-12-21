@@ -8,6 +8,7 @@ from pykokoro.short_sentence_handler import (
     PhraseResolveMode,
     RandomizedPhraseResolveMode,
     ShortSentenceConfig,
+    _build_timing_tokens,
     _phrase_choices,
     _select_phrase_template,
     _terminal_form,
@@ -394,14 +395,14 @@ def test_invalid_parenthesis_character_boundary_keeps_unreconciled_geometry() ->
 
 
 def test_ambiguous_empty_parenthesis_whitespace_keeps_unreconciled_geometry() -> None:
-    segment = make_segment("))", "")
+    segment = make_segment(") )", "")
     phoneme_text = " ðˌə"
 
     def tokenize(value: str) -> list[int]:
         return [ord(character) for character in value]
 
     def context_phonemizer(text: str, language: str) -> SimpleNamespace:
-        assert text == ")) The"
+        assert text == ") ) The"
         assert language == "en-us"
         return SimpleNamespace(
             phonemes=phoneme_text,
@@ -415,14 +416,14 @@ def test_ambiguous_empty_parenthesis_whitespace_keeps_unreconciled_geometry() ->
                 ),
                 SimpleNamespace(
                     text=")",
-                    char_start=1,
-                    char_end=2,
+                    char_start=2,
+                    char_end=3,
                     meta={"phonemes": "", "whitespace": " "},
                 ),
                 SimpleNamespace(
                     text="The",
-                    char_start=3,
-                    char_end=6,
+                    char_start=4,
+                    char_end=7,
                     meta={"phonemes": "ðˌə", "whitespace": ""},
                 ),
             ),
@@ -437,6 +438,337 @@ def test_ambiguous_empty_parenthesis_whitespace_keeps_unreconciled_geometry() ->
 
     assert [token["model_span_token_count"] for token in timing_tokens] == [1, 1, 3]
     assert sum(token["model_span_token_count"] for token in timing_tokens) == len(tokens) + 1
+
+
+@pytest.mark.parametrize(
+    ("request_id", "model_position_count", "closing_parentheses"),
+    [
+        pytest.param(
+            "sha256:457b896f84a823467d7ee36806ed9db21f9936f7232093d7a4c78d6259c35d3a",
+            203,
+            2,
+            id="chapter-5-segment-53",
+        ),
+        pytest.param(
+            "sha256:17853b2ef8770b18c43a96dcf9f6f5db1dce5de337b58f36d20e634dfabc297b",
+            140,
+            2,
+            id="chapter-5-segment-138",
+        ),
+        pytest.param(
+            "sha256:15ee21cae558e7409dcf28d505204ed27c9fe39893def1e094955d28b594828d",
+            87,
+            2,
+            id="chapter-7-segment-4",
+        ),
+        pytest.param(
+            "sha256:4f9f0fafbdac68724b83a032043a3d5d65e3de0abdaa0f71dcef05a7cee57c6a",
+            280,
+            3,
+            id="chapter-7-segment-142",
+        ),
+        pytest.param(
+            "sha256:297e5727d1ec51eea88e9503f240ce4d25c00fb14ca01f5f262a5d7d59c700e7",
+            320,
+            2,
+            id="chapter-7-segment-144",
+        ),
+    ],
+)
+def test_reported_murderbot_parenthesis_mismatches_reproduce_position_geometry(
+    request_id: str,
+    model_position_count: int,
+    closing_parentheses: int,
+) -> None:
+    """Reproduce observed model counts with compact local token metadata fixtures."""
+    source_text = "base" + ") " * closing_parentheses
+    full_phonemes = "a" * model_position_count
+    raw_tokens = [
+        SimpleNamespace(
+            text="base",
+            char_start=0,
+            char_end=4,
+            meta={"phonemes": full_phonemes, "whitespace": ""},
+        )
+    ]
+    raw_tokens.extend(
+        SimpleNamespace(
+            text=")",
+            char_start=4 + 2 * index,
+            char_end=5 + 2 * index,
+            meta={"phonemes": "", "whitespace": " "},
+        )
+        for index in range(closing_parentheses)
+    )
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    timing_tokens = _build_timing_tokens(
+        raw_tokens,
+        segment_start=0,
+        segment_end=len(source_text),
+        tokenize=tokenize,
+        phrase_text=source_text,
+        full_phonemes=full_phonemes,
+        full_token_ids=tokenize(full_phonemes),
+    )
+
+    candidate_indices = [index for index, token in enumerate(timing_tokens) if token["text"] == ")"]
+    assert len(candidate_indices) == closing_parentheses, request_id
+    assert sum(token["model_span_token_count"] for token in timing_tokens) == model_position_count
+    assert all(timing_tokens[index]["model_span_token_count"] == 0 for index in candidate_indices)
+    for candidate_index in candidate_indices:
+        reconstructed_ids = [
+            token_id
+            for index, token in enumerate(timing_tokens)
+            for token_id in tokenize(
+                str(token["phonemes"])
+                + ("" if index == candidate_index else str(token["whitespace"]))
+            )
+        ]
+        assert reconstructed_ids != tokenize(full_phonemes)
+    all_candidates_removed = [
+        token_id
+        for index, token in enumerate(timing_tokens)
+        for token_id in tokenize(
+            str(token["phonemes"])
+            + ("" if index in candidate_indices else str(token["whitespace"]))
+        )
+    ]
+    assert all_candidates_removed == tokenize(full_phonemes)
+
+
+@pytest.mark.parametrize(
+    ("request_id", "model_position_count", "following_word"),
+    [
+        pytest.param(
+            "sha256:af7d46b8c029626b7f4293aae17392f0a1669a9f7fbdbf19ad5d7940e3e35844",
+            159,
+            "corporate",
+            id="chapter-6-segment-129",
+        ),
+        pytest.param(
+            "sha256:f10ec21d567ce7d1a6c0ac893593c3901804d22cc88c7b2de51ce7e92334e68c",
+            207,
+            "zone",
+            id="chapter-6-segment-204",
+        ),
+    ],
+)
+def test_reported_murderbot_possessive_mismatches_reproduce_missing_space(
+    request_id: str,
+    model_position_count: int,
+    following_word: str,
+) -> None:
+    """Reconcile model whitespace whose split possessive owner is source-proven."""
+    name = "Barish-Estranza"
+    name_phonemes = "bˈɑɹɹɪʃɛstɹˈænzəz"
+    possessive_phonemes = "ˈɛs"
+    following_phonemes = "kˈɔɹpəɹət" if following_word == "corporate" else "zˈOn"
+    suffix_phonemes = "z"
+    prefix_count = model_position_count - (
+        1
+        + len(name_phonemes)
+        + len(possessive_phonemes)
+        + 1
+        + len(following_phonemes)
+        + 1
+        + len(suffix_phonemes)
+    )
+    prefix_phonemes = "a" * prefix_count
+    source_text = f"prefix {name}’s {following_word} tail"
+    name_start = len("prefix ")
+    name_end = name_start + len(name)
+    following_start = name_end + 3
+    following_end = following_start + len(following_word)
+    suffix_start = following_end + 1
+    raw_tokens = [
+        SimpleNamespace(
+            text="prefix",
+            char_start=0,
+            char_end=len("prefix"),
+            meta={"phonemes": prefix_phonemes, "whitespace": " "},
+        ),
+        SimpleNamespace(
+            text=name,
+            char_start=name_start,
+            char_end=name_end,
+            meta={"phonemes": name_phonemes, "whitespace": ""},
+        ),
+        SimpleNamespace(
+            text="’",
+            char_start=name_end,
+            char_end=name_end + 1,
+            meta={"phonemes": "", "whitespace": ""},
+        ),
+        SimpleNamespace(
+            text="s",
+            char_start=name_end + 1,
+            char_end=name_end + 2,
+            meta={"phonemes": possessive_phonemes, "whitespace": ""},
+        ),
+        SimpleNamespace(
+            text=following_word,
+            char_start=following_start,
+            char_end=following_end,
+            meta={"phonemes": following_phonemes, "whitespace": " "},
+        ),
+        SimpleNamespace(
+            text="tail",
+            char_start=suffix_start,
+            char_end=suffix_start + len("tail"),
+            meta={"phonemes": suffix_phonemes, "whitespace": ""},
+        ),
+    ]
+    full_phonemes = (
+        prefix_phonemes
+        + " "
+        + name_phonemes
+        + possessive_phonemes
+        + " "
+        + following_phonemes
+        + " "
+        + suffix_phonemes
+    )
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    timing_tokens = _build_timing_tokens(
+        raw_tokens,
+        segment_start=0,
+        segment_end=len(source_text),
+        tokenize=tokenize,
+        phrase_text=source_text,
+        full_phonemes=full_phonemes,
+        full_token_ids=tokenize(full_phonemes),
+    )
+    timing_phonemes = "".join(
+        str(token["phonemes"]) + str(token["whitespace"]) for token in timing_tokens
+    )
+
+    assert prefix_count > 0, request_id
+    assert len(tokenize(full_phonemes)) == model_position_count
+    assert sum(token["model_span_token_count"] for token in timing_tokens) == model_position_count
+    assert timing_phonemes == full_phonemes
+    assert timing_tokens[2]["text"] == "’"
+    assert timing_tokens[3]["text"] == "s"
+    assert timing_tokens[3]["whitespace"] == " "
+    assert timing_tokens[3]["is_target"] is True
+
+
+@pytest.mark.parametrize(
+    ("source_gap", "valid_model_ids"),
+    [("  ", True), (" ", False)],
+    ids=("non-single-space-source-gap", "model-ids-do-not-match"),
+)
+def test_split_possessive_whitespace_keeps_unproven_geometry(
+    source_gap: str,
+    valid_model_ids: bool,
+) -> None:
+    source_text = f"’s{source_gap}corporate"
+    following_start = 2 + len(source_gap)
+    following_phonemes = "kˈɔɹpəɹət"
+    full_phonemes = "ˈɛs" + source_gap + following_phonemes
+    raw_tokens = (
+        SimpleNamespace(
+            text="’",
+            char_start=0,
+            char_end=1,
+            meta={"phonemes": "", "whitespace": ""},
+        ),
+        SimpleNamespace(
+            text="s",
+            char_start=1,
+            char_end=2,
+            meta={"phonemes": "ˈɛs", "whitespace": ""},
+        ),
+        SimpleNamespace(
+            text="corporate",
+            char_start=following_start,
+            char_end=following_start + len("corporate"),
+            meta={"phonemes": following_phonemes, "whitespace": ""},
+        ),
+    )
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    full_token_ids = tokenize(full_phonemes)
+    if not valid_model_ids:
+        full_token_ids[-1] += 1
+    timing_tokens = _build_timing_tokens(
+        list(raw_tokens),
+        segment_start=0,
+        segment_end=len(source_text),
+        tokenize=tokenize,
+        phrase_text=source_text,
+        full_phonemes=full_phonemes,
+        full_token_ids=full_token_ids,
+    )
+
+    assert timing_tokens[1]["whitespace"] == ""
+    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(
+        tokenize("ˈɛskˈɔɹpəɹət")
+    )
+
+
+def test_mixed_possessive_and_parenthesis_mismatch_keeps_equal_total_unreconciled() -> None:
+    source_text = "’s next) The"
+    full_phonemes = "ˈɛs nˈɛkstðˌə"
+    raw_tokens = [
+        SimpleNamespace(
+            text="’",
+            char_start=0,
+            char_end=1,
+            meta={"phonemes": "", "whitespace": ""},
+        ),
+        SimpleNamespace(
+            text="s",
+            char_start=1,
+            char_end=2,
+            meta={"phonemes": "ˈɛs", "whitespace": ""},
+        ),
+        SimpleNamespace(
+            text="next",
+            char_start=3,
+            char_end=7,
+            meta={"phonemes": "nˈɛkst", "whitespace": ""},
+        ),
+        SimpleNamespace(
+            text=")",
+            char_start=7,
+            char_end=8,
+            meta={"phonemes": "", "whitespace": " "},
+        ),
+        SimpleNamespace(
+            text="The",
+            char_start=9,
+            char_end=12,
+            meta={"phonemes": "ðˌə", "whitespace": ""},
+        ),
+    ]
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    timing_tokens = _build_timing_tokens(
+        raw_tokens,
+        segment_start=0,
+        segment_end=len(source_text),
+        tokenize=tokenize,
+        phrase_text=source_text,
+        full_phonemes=full_phonemes,
+        full_token_ids=tokenize(full_phonemes),
+    )
+
+    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(
+        tokenize(full_phonemes)
+    )
+    assert timing_tokens[1]["whitespace"] == ""
+    assert timing_tokens[3]["model_span_token_count"] == 1
+    assert timing_tokens[3]["whitespace"] == " "
 
 
 def test_unsupported_phrase_language_uses_wrap_without_english_context() -> None:

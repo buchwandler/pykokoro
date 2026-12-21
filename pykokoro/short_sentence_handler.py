@@ -1148,6 +1148,14 @@ def _build_timing_tokens(
         and full_phonemes is not None
         and full_token_ids is not None
     ):
+        _reconcile_split_possessive_whitespace(
+            raw_tokens,
+            timing_tokens,
+            phrase_text=phrase_text,
+            full_phonemes=full_phonemes,
+            full_token_ids=full_token_ids,
+            tokenize=tokenize,
+        )
         _reconcile_empty_parenthesis_whitespace(
             raw_tokens,
             timing_tokens,
@@ -1157,6 +1165,160 @@ def _build_timing_tokens(
             tokenize=tokenize,
         )
     return timing_tokens
+
+
+def _reconcile_split_possessive_whitespace(
+    raw_tokens: list[object],
+    timing_tokens: list[dict[str, object]],
+    *,
+    phrase_text: str,
+    full_phonemes: str,
+    full_token_ids: Sequence[int],
+    tokenize: Callable[[str], list[int]],
+) -> None:
+    if tokenize(full_phonemes) != list(full_token_ids) or len(raw_tokens) != len(timing_tokens):
+        return
+    space_ids = tokenize(" ")
+    if len(space_ids) != 1:
+        return
+
+    token_details: list[tuple[str, int, int, str, str, list[int]]] = []
+    previous_end = 0
+    for index, token in enumerate(raw_tokens):
+        text = _token_attr(token, "text")
+        char_start = _token_attr(token, "char_start")
+        char_end = _token_attr(token, "char_end")
+        if (
+            not isinstance(text, str)
+            or not isinstance(char_start, int)
+            or isinstance(char_start, bool)
+            or not isinstance(char_end, int)
+            or isinstance(char_end, bool)
+            or char_start < previous_end
+            or char_end < char_start
+            or char_end > len(phrase_text)
+            or phrase_text[char_start:char_end] != text
+        ):
+            return
+        previous_end = char_end
+        phonemes = str(_token_attr(token, "phonemes") or _token_attr(token, "phoneme") or "")
+        whitespace = str(_token_attr(token, "whitespace") or "")
+        speech_ids = tokenize(phonemes)
+        span_ids = tokenize(phonemes + whitespace)
+        timing_token = timing_tokens[index]
+        if timing_token.get("model_token_count") != len(speech_ids) or timing_token.get(
+            "model_span_token_count"
+        ) != len(span_ids):
+            return
+        token_details.append((text, char_start, char_end, phonemes, whitespace, span_ids))
+
+    candidate_token_indices: set[int] = set()
+    for index in range(1, len(token_details) - 1):
+        previous = token_details[index - 1]
+        current = token_details[index]
+        following = token_details[index + 1]
+        if (
+            previous[0] in {"'", "’"}
+            and previous[2] == current[1]
+            and current[0] == "s"
+            and current[3]
+            and not current[4]
+            and phrase_text[current[2] : following[1]] == " "
+            and tokenize(current[3] + " ") == tokenize(current[3]) + space_ids
+        ):
+            candidate_token_indices.add(index)
+    if not candidate_token_indices:
+        return
+
+    actual_ids: list[int] = []
+    candidate_positions: dict[int, int] = {}
+    for index, token in enumerate(token_details):
+        actual_ids.extend(token[5])
+        if index in candidate_token_indices:
+            position = len(actual_ids)
+            if position in candidate_positions:
+                return
+            candidate_positions[position] = index
+            actual_ids.extend(space_ids)
+    skipped_positions = _unique_optional_position_deletions(
+        actual_ids,
+        list(full_token_ids),
+        set(candidate_positions),
+    )
+    if skipped_positions is None:
+        return
+
+    token_updates: list[tuple[int, int]] = []
+    for position, token_index in candidate_positions.items():
+        if position in skipped_positions:
+            continue
+        token = timing_tokens[token_index]
+        span_count = token.get("model_span_token_count")
+        phonemes = token_details[token_index][3]
+        expanded_span_count = len(tokenize(phonemes + " "))
+        if (
+            token.get("whitespace") != ""
+            or not isinstance(span_count, int)
+            or isinstance(span_count, bool)
+            or span_count != len(token_details[token_index][5])
+            or expanded_span_count != span_count + len(space_ids)
+        ):
+            return
+        token_updates.append((token_index, expanded_span_count))
+    for token_index, span_count in token_updates:
+        timing_tokens[token_index]["whitespace"] = " "
+        timing_tokens[token_index]["model_span_token_count"] = span_count
+
+
+def _unique_optional_position_deletions(
+    actual_ids: list[int],
+    expected_ids: list[int],
+    optional_positions: set[int],
+) -> set[int] | None:
+    ways = [bytearray(len(expected_ids) + 1) for _ in range(len(actual_ids) + 1)]
+    ways[0][0] = 1
+    for actual_index, token_id in enumerate(actual_ids):
+        for expected_index, path_count in enumerate(ways[actual_index]):
+            if not path_count:
+                continue
+            if actual_index in optional_positions:
+                ways[actual_index + 1][expected_index] = min(
+                    2,
+                    ways[actual_index + 1][expected_index] + path_count,
+                )
+            if expected_index < len(expected_ids) and token_id == expected_ids[expected_index]:
+                ways[actual_index + 1][expected_index + 1] = min(
+                    2,
+                    ways[actual_index + 1][expected_index + 1] + path_count,
+                )
+    if ways[-1][-1] != 1:
+        return None
+
+    removed_positions: set[int] = set()
+    actual_index = len(actual_ids)
+    expected_index = len(expected_ids)
+    while actual_index:
+        if ways[actual_index][expected_index] != 1:
+            return None
+        match_possible = (
+            expected_index > 0
+            and actual_ids[actual_index - 1] == expected_ids[expected_index - 1]
+            and ways[actual_index - 1][expected_index - 1] == 1
+        )
+        skip_possible = (
+            actual_index - 1 in optional_positions and ways[actual_index - 1][expected_index] == 1
+        )
+        if match_possible == skip_possible:
+            return None
+        if skip_possible:
+            removed_positions.add(actual_index - 1)
+            actual_index -= 1
+        else:
+            actual_index -= 1
+            expected_index -= 1
+    if expected_index != 0:
+        return None
+    return removed_positions
 
 
 def _reconcile_empty_parenthesis_whitespace(
@@ -1173,8 +1335,8 @@ def _reconcile_empty_parenthesis_whitespace(
     if encoded_full != expected_ids or len(raw_tokens) != len(timing_tokens):
         return
     span_ids: list[list[int]] = []
-    speech_ids: list[list[int]] = []
-    candidates: list[int] = []
+    candidate_positions: dict[int, int] = {}
+    span_position = 0
     previous_end = 0
     for index, token in enumerate(raw_tokens):
         raw_text = _token_attr(token, "text")
@@ -1202,7 +1364,6 @@ def _reconcile_empty_parenthesis_whitespace(
             "model_span_token_count"
         ) != len(token_span_ids):
             return
-        speech_ids.append(token_speech_ids)
         span_ids.append(token_span_ids)
         if (
             raw_text == ")"
@@ -1210,20 +1371,31 @@ def _reconcile_empty_parenthesis_whitespace(
             and whitespace == " "
             and not token_speech_ids
             and len(token_span_ids) == 1
+            and phrase_text[char_end : char_end + len(whitespace)] == whitespace
         ):
-            candidates.append(index)
-    matches: list[int] = []
-    for candidate in candidates:
-        candidate_ids = [
-            token_id
-            for token_index, piece in enumerate(span_ids)
-            for token_id in (speech_ids[token_index] if token_index == candidate else piece)
-        ]
-        if candidate_ids == expected_ids:
-            matches.append(candidate)
-    if len(matches) == 1:
-        index = matches[0]
-        timing_tokens[index]["model_span_token_count"] = len(speech_ids[index])
+            candidate_positions[span_position] = index
+        span_position += len(token_span_ids)
+    if not candidate_positions:
+        return
+
+    actual_ids = [token_id for token_ids in span_ids for token_id in token_ids]
+    removed_positions = _unique_optional_position_deletions(
+        actual_ids,
+        expected_ids,
+        set(candidate_positions),
+    )
+    if removed_positions is None:
+        return
+    for position in removed_positions:
+        token_index = candidate_positions.get(position)
+        if token_index is None:
+            return
+        span_count = timing_tokens[token_index].get("model_span_token_count")
+        if not isinstance(span_count, int) or isinstance(span_count, bool) or span_count != 1:
+            return
+    for position in removed_positions:
+        token_index = candidate_positions[position]
+        timing_tokens[token_index]["model_span_token_count"] = 0
 
 
 def _token_attr(token: object, name: str) -> object:

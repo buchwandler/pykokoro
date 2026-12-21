@@ -671,6 +671,104 @@ def test_sentence_ending_context_cuts_within_timed_target_boundaries() -> None:
     assert trace.counters.get("sentence_ending_context_body_only_fallback", 0) == 0
 
 
+def test_sentence_ending_context_reconciled_parenthesis_cuts_target_only() -> None:
+    segment = PhonemeSegment(
+        id="ending:reconciled-parenthesis",
+        segment_id="ending",
+        phoneme_id=0,
+        text="Wait) .",
+        phonemes="body-phonemes",
+        tokens=[9],
+        lang="en-us",
+        char_start=0,
+        char_end=7,
+    )
+    full_phonemes = "wˈAt. ðˌə"
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    def context_phonemizer(text: str, language: str) -> SimpleNamespace:
+        assert text == "Wait) . The"
+        assert language == "en-us"
+        return SimpleNamespace(
+            phonemes=full_phonemes,
+            token_ids=tokenize(full_phonemes),
+            tokens=(
+                SimpleNamespace(
+                    text="Wait",
+                    char_start=0,
+                    char_end=4,
+                    meta={"phonemes": "wˈAt", "whitespace": ""},
+                ),
+                SimpleNamespace(
+                    text=")",
+                    char_start=4,
+                    char_end=5,
+                    meta={"phonemes": "", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text=".",
+                    char_start=6,
+                    char_end=7,
+                    meta={"phonemes": ".", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text="The",
+                    char_start=8,
+                    char_end=11,
+                    meta={"phonemes": "ðˌə", "whitespace": ""},
+                ),
+            ),
+        )
+
+    context_phonemes, context_tokens, timing_tokens = phonemize_short_sentence_phrase(
+        segment,
+        "{segment} The",
+        context_phonemizer=context_phonemizer,
+        tokenize=tokenize,
+    )
+    metadata = {
+        "kind": "sentence-ending-context",
+        "context_status": "ready",
+        "generated_token_count": len(context_tokens),
+        "timing_tokens": timing_tokens,
+        "fallback_phonemes": "body-phonemes",
+        "fallback_tokens": [9],
+    }
+    segment.phonemes = context_phonemes
+    segment.tokens = context_tokens
+    segment.engine_metadata = {_SENTENCE_ENDING_CONTEXT_META_KEY: metadata}
+
+    class SmoothContextSession(_ContextSession):
+        def infer(self, token_ids, *, style, speed, seed=None, language=None):
+            result = super().infer(
+                token_ids, style=style, speed=speed, seed=seed, language=language
+            )
+            return SimpleNamespace(audio=np.zeros_like(result.audio), timings=result.timings)
+
+    session = SmoothContextSession([(4000, [0.0, *([1.0] * len(context_tokens)), 0.0])])
+    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
+    trace = Trace()
+
+    result = generator._generate_raw_audio_segments(
+        [segment], np.zeros((2, 256), dtype=np.float32), 1.0, trace
+    )
+
+    audio = result[0].raw_audio
+    assert audio is not None
+    assert 0 < audio.size < 4000
+    assert session.calls == [(context_tokens, "en-us")]
+    assert metadata["timing_alignment_complete"] is True
+    assert metadata["timing_model_position_count"] == len(context_tokens)
+    assert metadata["timestamp_join_complete"] is True
+    assert metadata["cut_applied"] is True
+    assert trace.counters.get("sentence_ending_context_body_only_fallback", 0) == 0
+    assert [
+        (timing.text, timing.char_start, timing.char_end) for timing in result[0].word_timings
+    ] == [("Wait", 0, 4)]
+
+
 def test_sentence_ending_context_crop_preserves_terminal_audio_only() -> None:
     class MarkedSession(_ContextSession):
         def infer(self, token_ids, *, style, speed, seed=None, language=None):
