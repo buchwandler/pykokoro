@@ -49,10 +49,20 @@ inference, an unsafe crop triggers a body-only rerender with the same configured
 It never truncates the contextual token sequence or returns the full synthetic
 continuation as a successful crop. Normal ONNX inference errors still surface as errors.
 
-A successful crop keeps target word timings within the cropped sample range and rebases
-their sample offsets. `AudioOutputPolicy.PRESERVE_SILENCE` remains compatible: the
-semantic context crop still runs, while generic silence trimming remains disabled. `RAW`
-is excluded so raw sample identity is unchanged.
+Timing-position reconciliation is intentionally narrow. When a token for a closing
+parenthesis has no phonemes but reports one space, PyKokoro removes that space from the
+timing span only if tokenizing the full phoneme string produces the exact returned model
+IDs, all token character spans match the prepared context text in order, and exactly one
+candidate makes the token spans match those IDs. Matching totals alone are not
+sufficient. Ambiguous candidates, invalid boundaries, or any other ID mismatch remain
+unresolved and retain the existing body-only fallback. The correction validates
+model-position accounting only; it does not prove that the target speech is complete or
+that a crop is acoustically safe. Body-only fallback is not a guarantee of complete or
+perceptually correct speech. A successful crop keeps target word timings within the
+cropped sample range and rebases their sample offsets.
+`AudioOutputPolicy.PRESERVE_SILENCE` remains compatible: the semantic context crop still
+runs, while generic silence trimming remains disabled. `RAW` is excluded so raw sample
+identity is unchanged.
 
 Context can change target prosody and costs an extra inference. Model timings are
 estimates, not proof that a final consonant survived or that continuation is inaudible.

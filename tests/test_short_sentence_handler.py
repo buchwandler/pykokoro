@@ -14,11 +14,13 @@ from pykokoro.short_sentence_handler import (
     apply_short_sentence_mode,
     is_segment_empty,
     is_segment_short,
+    phonemize_short_sentence_phrase,
 )
 from pykokoro.short_sentence_phrases import (
     ShortSentencePhraseSet,
     resolve_short_sentence_phrase_language,
 )
+from pykokoro.synthesis_types import LinguisticToken
 from pykokoro.types import PhonemeSegment
 
 
@@ -266,6 +268,175 @@ def test_phrase_timing_tokens_infer_model_geometry_from_tokenizer() -> None:
     assert [token["model_span_token_count"] for token in timing_tokens] == [2, 3, 1]
     assert sum(token["model_span_token_count"] for token in timing_tokens) == len(result.tokens)
     assert timing_tokens[1]["is_target"] is True
+
+
+@pytest.mark.parametrize(
+    "annotations",
+    [(), (LinguisticToken(0, 4, text="Wait"),)],
+    ids=("unannotated", "annotated"),
+)
+def test_empty_closing_parenthesis_whitespace_reconciles_with_exact_model_ids(
+    annotations: tuple[LinguisticToken, ...],
+) -> None:
+    segment = make_segment("Wait (now)", "wˈAt nˈW")
+    phoneme_text = "wˈAt nˈWðˌə"
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    calls: list[tuple[str, str, tuple[LinguisticToken, ...] | None]] = []
+
+    def context_phonemizer(
+        text: str,
+        language: str,
+        received_annotations: tuple[LinguisticToken, ...] | None = None,
+    ) -> SimpleNamespace:
+        calls.append((text, language, received_annotations))
+        return SimpleNamespace(
+            phonemes=phoneme_text,
+            token_ids=tokenize(phoneme_text),
+            tokens=(
+                SimpleNamespace(
+                    text="Wait",
+                    char_start=0,
+                    char_end=4,
+                    meta={"phonemes": "wˈAt", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text="(",
+                    char_start=5,
+                    char_end=6,
+                    meta={"phonemes": "", "whitespace": ""},
+                ),
+                SimpleNamespace(
+                    text="now",
+                    char_start=6,
+                    char_end=9,
+                    meta={"phonemes": "nˈW", "whitespace": ""},
+                ),
+                SimpleNamespace(
+                    text=")",
+                    char_start=9,
+                    char_end=10,
+                    meta={"phonemes": "", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text="The",
+                    char_start=11,
+                    char_end=14,
+                    meta={"phonemes": "ðˌə", "whitespace": ""},
+                ),
+            ),
+        )
+
+    phonemes, tokens, timing_tokens = phonemize_short_sentence_phrase(
+        segment,
+        "{segment} The",
+        context_phonemizer=context_phonemizer,
+        tokenize=tokenize,
+        context_annotations=annotations,
+    )
+
+    assert calls == [("Wait (now) The", "en-us", annotations or None)]
+    assert phonemes == phoneme_text
+    assert tokens == tokenize(phoneme_text)
+    assert [token["is_target"] for token in timing_tokens] == [True, True, True, True, False]
+    assert timing_tokens[3]["phonemes"] == ""
+    assert timing_tokens[3]["whitespace"] == " "
+    assert [token["model_span_token_count"] for token in timing_tokens] == [5, 0, 3, 0, 3]
+    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(tokens)
+
+
+def test_invalid_parenthesis_character_boundary_keeps_unreconciled_geometry() -> None:
+    segment = make_segment("Wait)", "wˈAt")
+    phoneme_text = "wˈAtðˌə"
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    def context_phonemizer(text: str, language: str) -> SimpleNamespace:
+        assert text == "Wait) The"
+        assert language == "en-us"
+        return SimpleNamespace(
+            phonemes=phoneme_text,
+            token_ids=tokenize(phoneme_text),
+            tokens=(
+                SimpleNamespace(
+                    text="Wait",
+                    char_start=0,
+                    char_end=4,
+                    meta={"phonemes": "wˈAt", "whitespace": ""},
+                ),
+                SimpleNamespace(
+                    text=")",
+                    char_start=3,
+                    char_end=4,
+                    meta={"phonemes": "", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text="The",
+                    char_start=6,
+                    char_end=9,
+                    meta={"phonemes": "ðˌə", "whitespace": ""},
+                ),
+            ),
+        )
+
+    _, tokens, timing_tokens = phonemize_short_sentence_phrase(
+        segment,
+        "{segment} The",
+        context_phonemizer=context_phonemizer,
+        tokenize=tokenize,
+    )
+
+    assert [token["model_span_token_count"] for token in timing_tokens] == [4, 1, 3]
+    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(tokens) + 1
+
+
+def test_ambiguous_empty_parenthesis_whitespace_keeps_unreconciled_geometry() -> None:
+    segment = make_segment("))", "")
+    phoneme_text = " ðˌə"
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    def context_phonemizer(text: str, language: str) -> SimpleNamespace:
+        assert text == ")) The"
+        assert language == "en-us"
+        return SimpleNamespace(
+            phonemes=phoneme_text,
+            token_ids=tokenize(phoneme_text),
+            tokens=(
+                SimpleNamespace(
+                    text=")",
+                    char_start=0,
+                    char_end=1,
+                    meta={"phonemes": "", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text=")",
+                    char_start=1,
+                    char_end=2,
+                    meta={"phonemes": "", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text="The",
+                    char_start=3,
+                    char_end=6,
+                    meta={"phonemes": "ðˌə", "whitespace": ""},
+                ),
+            ),
+        )
+
+    _, tokens, timing_tokens = phonemize_short_sentence_phrase(
+        segment,
+        "{segment} The",
+        context_phonemizer=context_phonemizer,
+        tokenize=tokenize,
+    )
+
+    assert [token["model_span_token_count"] for token in timing_tokens] == [1, 1, 3]
+    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(tokens) + 1
 
 
 def test_unsupported_phrase_language_uses_wrap_without_english_context() -> None:

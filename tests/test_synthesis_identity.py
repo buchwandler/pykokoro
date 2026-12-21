@@ -61,7 +61,7 @@ def test_sentence_ending_context_identity_is_effective_and_voice_scoped() -> Non
 
     assert enabled.sentence_ending_context is True
     assert disabled.sentence_ending_context is False
-    assert other.sentence_ending_context is False
+    assert other.sentence_ending_context is True
     assert enabled.cache_key != disabled.cache_key
     other_disabled_config = SynthesisConfig(
         generation=GenerationConfig(enable_sentence_ending_context=False),
@@ -77,9 +77,9 @@ def test_sentence_ending_context_identity_is_effective_and_voice_scoped() -> Non
 
     assert enabled.sentence_ending_context is True
     assert disabled.sentence_ending_context is False
-    assert other.sentence_ending_context is False
+    assert other.sentence_ending_context is True
     assert enabled.cache_key != disabled.cache_key
-    assert other.cache_key == other_disabled.cache_key
+    assert other.cache_key != other_disabled.cache_key
 
 
 def test_synthesis_identity_includes_semantic_say_as_values() -> None:

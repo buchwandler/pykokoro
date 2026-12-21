@@ -12,6 +12,7 @@ from pykokoro.short_sentence_handler import (
     MAX_PHONEME_LENGTH,
     ShortSentenceConfig,
     apply_sentence_ending_context,
+    phonemize_short_sentence_phrase,
 )
 from pykokoro.types import G2PAlignmentToken, PhonemeSegment, Trace, WordTiming
 from pykokoro.voice_level import VoiceLevelConfig
@@ -755,6 +756,167 @@ def test_sentence_ending_context_word_timings_are_target_only_and_rebased() -> N
         left.end_sample <= right.start_sample
         for left, right in zip(timings, timings[1:], strict=False)
     )
+
+
+def test_parenthetical_context_join_keeps_target_timings_and_excludes_continuation() -> None:
+    segment_text = "Wait (now)"
+    phoneme_text = "wˈAt nˈWðˌə"
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    def context_phonemizer(text: str, language: str) -> SimpleNamespace:
+        assert text == "Wait (now) The"
+        assert language == "en-us"
+        return SimpleNamespace(
+            phonemes=phoneme_text,
+            token_ids=tokenize(phoneme_text),
+            tokens=(
+                SimpleNamespace(
+                    text="Wait",
+                    char_start=0,
+                    char_end=4,
+                    meta={"phonemes": "wˈAt", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text="(",
+                    char_start=5,
+                    char_end=6,
+                    meta={"phonemes": "", "whitespace": ""},
+                ),
+                SimpleNamespace(
+                    text="now",
+                    char_start=6,
+                    char_end=9,
+                    meta={"phonemes": "nˈW", "whitespace": ""},
+                ),
+                SimpleNamespace(
+                    text=")",
+                    char_start=9,
+                    char_end=10,
+                    meta={"phonemes": "", "whitespace": " "},
+                ),
+                SimpleNamespace(
+                    text="The",
+                    char_start=11,
+                    char_end=14,
+                    meta={"phonemes": "ðˌə", "whitespace": ""},
+                ),
+            ),
+        )
+
+    segment = PhonemeSegment(
+        id="ending:parenthetical",
+        segment_id="ending",
+        phoneme_id=0,
+        text=segment_text,
+        phonemes="body-phonemes",
+        tokens=[],
+        lang="en-us",
+        char_start=100,
+        char_end=100 + len(segment_text),
+    )
+    _, token_ids, timing_tokens = phonemize_short_sentence_phrase(
+        segment,
+        "{segment} The",
+        context_phonemizer=context_phonemizer,
+        tokenize=tokenize,
+    )
+    assert [token["is_target"] for token in timing_tokens] == [True, True, True, True, False]
+    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(token_ids)
+    segment.phonemes = phoneme_text
+    segment.tokens = token_ids
+    segment.engine_metadata = {
+        _SENTENCE_ENDING_CONTEXT_META_KEY: {
+            "generated_token_count": len(token_ids),
+            "timing_tokens": timing_tokens,
+        }
+    }
+
+    generator, _ = _generator(inference_cache_enabled=False)
+    timings = generator._map_pred_dur_to_word_timings(
+        segment,
+        np.asarray([0.0, *([1.0] * len(token_ids)), 0.0], dtype=np.float32),
+        10_000,
+    )
+
+    assert [timing.text for timing in timings] == ["Wait", "now"]
+    assert [(timing.char_start, timing.char_end) for timing in timings] == [(100, 104), (106, 109)]
+    assert all(timing.end_sample <= 10_000 for timing in timings)
+
+
+def test_ambiguous_parenthesis_alignment_falls_back_to_body_only() -> None:
+    phoneme_text = " ðˌə"
+
+    def tokenize(value: str) -> list[int]:
+        return [ord(character) for character in value]
+
+    context_tokens = tokenize(phoneme_text)
+    timing_tokens = [
+        {
+            "text": ")",
+            "phonemes": "",
+            "whitespace": " ",
+            "is_target": True,
+            "char_start": 0,
+            "char_end": 1,
+            "model_token_count": 0,
+            "model_span_token_count": 1,
+        },
+        {
+            "text": ")",
+            "phonemes": "",
+            "whitespace": " ",
+            "is_target": True,
+            "char_start": 1,
+            "char_end": 2,
+            "model_token_count": 0,
+            "model_span_token_count": 1,
+        },
+        {
+            "text": "The",
+            "phonemes": "ðˌə",
+            "whitespace": "",
+            "is_target": False,
+            "char_start": None,
+            "char_end": None,
+            "model_token_count": 3,
+            "model_span_token_count": 3,
+        },
+    ]
+    metadata = {
+        "kind": "sentence-ending-context",
+        "context_status": "ready",
+        "generated_token_count": len(context_tokens),
+        "timing_tokens": timing_tokens,
+        "fallback_phonemes": "body-phonemes",
+        "fallback_tokens": [9],
+    }
+    segment = PhonemeSegment(
+        id="ending:ambiguous-parentheses",
+        segment_id="ending",
+        phoneme_id=0,
+        text="))",
+        phonemes="context-phonemes",
+        tokens=context_tokens,
+        lang="en-us",
+        char_end=2,
+        engine_metadata={_SENTENCE_ENDING_CONTEXT_META_KEY: metadata},
+    )
+    session = _ContextSession([(1800, [0.0, 1.0, 1.0, 1.0, 1.0, 0.0]), (600, [0.0, 1.0, 0.0])])
+    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
+    trace = Trace()
+
+    result = generator._generate_raw_audio_segments(
+        [segment], np.zeros((2, 256), dtype=np.float32), 1.0, trace
+    )
+
+    assert session.calls == [(context_tokens, "en-us"), ([9], "en-us")]
+    assert result[0].phonemes == "body-phonemes"
+    assert result[0].tokens == [9]
+    assert _SENTENCE_ENDING_CONTEXT_META_KEY not in (result[0].engine_metadata or {})
+    assert trace.counters["sentence_ending_context_body_only_fallback"] == 1
+    assert any("timing-model-position-mismatch" in warning for warning in trace.warnings)
 
 
 def test_sentence_ending_context_crop_rebases_target_word_timings() -> None:

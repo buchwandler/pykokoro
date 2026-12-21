@@ -490,11 +490,15 @@ def phonemize_short_sentence_phrase(
     )
     phonemes = getattr(result, "phonemes", None) or getattr(result, "phoneme", "")
     tokens = getattr(result, "ids", None) or getattr(result, "token_ids", [])
+    raw_tokens = getattr(result, "tokens", [])
     timing_tokens = _build_timing_tokens(
-        getattr(result, "tokens", []),
+        raw_tokens,
         segment_start=segment_start,
         segment_end=segment_end,
         tokenize=tokenize,
+        phrase_text=phrase_text,
+        full_phonemes=str(phonemes),
+        full_token_ids=tokens,
     )
     return str(phonemes), list(tokens), timing_tokens
 
@@ -1076,9 +1080,13 @@ def _build_timing_tokens(
     segment_start: int,
     segment_end: int,
     tokenize: Callable[[str], list[int]] | None = None,
+    phrase_text: str | None = None,
+    full_phonemes: str | None = None,
+    full_token_ids: Sequence[int] | None = None,
 ) -> list[dict[str, object]]:
+    raw_tokens = list(cast(Sequence[object], tokens or ()))
     timing_tokens: list[dict[str, object]] = []
-    for token in cast(list[object], tokens or []):
+    for token in raw_tokens:
         phonemes = str(_token_attr(token, "phonemes") or _token_attr(token, "phoneme") or "")
         text = str(_token_attr(token, "text") or "")
         whitespace = str(_token_attr(token, "whitespace") or "")
@@ -1134,7 +1142,88 @@ def _build_timing_tokens(
                 model_span_token_count=model_span_token_count,
             ).to_dict()
         )
+    if (
+        tokenize is not None
+        and phrase_text is not None
+        and full_phonemes is not None
+        and full_token_ids is not None
+    ):
+        _reconcile_empty_parenthesis_whitespace(
+            raw_tokens,
+            timing_tokens,
+            phrase_text=phrase_text,
+            full_phonemes=full_phonemes,
+            full_token_ids=full_token_ids,
+            tokenize=tokenize,
+        )
     return timing_tokens
+
+
+def _reconcile_empty_parenthesis_whitespace(
+    raw_tokens: list[object],
+    timing_tokens: list[dict[str, object]],
+    *,
+    phrase_text: str,
+    full_phonemes: str,
+    full_token_ids: Sequence[int],
+    tokenize: Callable[[str], list[int]],
+) -> None:
+    encoded_full = tokenize(full_phonemes)
+    expected_ids = list(full_token_ids)
+    if encoded_full != expected_ids or len(raw_tokens) != len(timing_tokens):
+        return
+    span_ids: list[list[int]] = []
+    speech_ids: list[list[int]] = []
+    candidates: list[int] = []
+    previous_end = 0
+    for index, token in enumerate(raw_tokens):
+        raw_text = _token_attr(token, "text")
+        char_start = _token_attr(token, "char_start")
+        char_end = _token_attr(token, "char_end")
+        if (
+            not isinstance(raw_text, str)
+            or not isinstance(char_start, int)
+            or isinstance(char_start, bool)
+            or not isinstance(char_end, int)
+            or isinstance(char_end, bool)
+            or char_start < previous_end
+            or char_end < char_start
+            or char_end > len(phrase_text)
+            or phrase_text[char_start:char_end] != raw_text
+        ):
+            return
+        previous_end = char_end
+        phonemes = str(_token_attr(token, "phonemes") or _token_attr(token, "phoneme") or "")
+        whitespace = str(_token_attr(token, "whitespace") or "")
+        token_speech_ids = tokenize(phonemes)
+        token_span_ids = tokenize(phonemes + whitespace)
+        timing_token = timing_tokens[index]
+        if timing_token.get("model_token_count") != len(token_speech_ids) or timing_token.get(
+            "model_span_token_count"
+        ) != len(token_span_ids):
+            return
+        speech_ids.append(token_speech_ids)
+        span_ids.append(token_span_ids)
+        if (
+            raw_text == ")"
+            and not phonemes
+            and whitespace == " "
+            and not token_speech_ids
+            and len(token_span_ids) == 1
+        ):
+            candidates.append(index)
+    matches: list[int] = []
+    for candidate in candidates:
+        candidate_ids = [
+            token_id
+            for token_index, piece in enumerate(span_ids)
+            for token_id in (speech_ids[token_index] if token_index == candidate else piece)
+        ]
+        if candidate_ids == expected_ids:
+            matches.append(candidate)
+    if len(matches) == 1:
+        index = matches[0]
+        timing_tokens[index]["model_span_token_count"] = len(speech_ids[index])
 
 
 def _token_attr(token: object, name: str) -> object:
