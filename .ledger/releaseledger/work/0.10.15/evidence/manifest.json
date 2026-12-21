@@ -1,0 +1,113 @@
+{
+  "candidate_count": 4,
+  "candidates": [
+    {
+      "additions": 1087,
+      "deletions": 21,
+      "patch_file": "9169f55df86aed0c54f08aed6fadcfc1fab3566e.patch",
+      "patch_sha256": "b38430666613994eab74dccb4cbdc81afe09c48ae16d53ffaa2e65553ed4253f",
+      "paths": [
+        ".ledger/conceptledger/.ledger-project.toml",
+        ".ledger/conceptledger/config.toml",
+        ".ledger/ledger.toml",
+        ".ledger/planledger/.ledger-project.toml",
+        ".ledger/planledger/config.toml",
+        "benchmarks/sentence_ending_context_compare.py",
+        "docs/advanced_features.md",
+        "docs/api_reference.md",
+        "docs/basic_usage.md",
+        "docs/index.md",
+        "docs/sentence_ending_context.md",
+        "pykokoro/audio_generator.py",
+        "pykokoro/generation_config.py",
+        "pykokoro/onnx_backend.py",
+        "pykokoro/request_renderer.py",
+        "pykokoro/short_sentence_handler.py",
+        "pykokoro/synthesis_config.py",
+        "pykokoro/synthesis_identity.py",
+        "tests/test_audio_generator_performance.py",
+        "tests/test_generation_config.py",
+        "tests/test_request_renderer.py",
+        "tests/test_synthesis_config.py",
+        "tests/test_synthesis_identity.py",
+        "tests/typecheck/public_api.py"
+      ],
+      "sha": "9169f55df86aed0c54f08aed6fadcfc1fab3566e",
+      "short_sha": "9169f55",
+      "source_ref": "git:9169f55df86aed0c54f08aed6fadcfc1fab3566e"
+    },
+    {
+      "additions": 237,
+      "deletions": 77,
+      "patch_file": "6d15c2fd087bd866635253883da8962b390698ae.patch",
+      "patch_sha256": "dc0d3de67ebb85371aa56e4b2c6189b3b5bce5853050013be29c9f7643baf3bb",
+      "paths": [
+        ".ledger/ledger.toml",
+        ".ledger/verdictledger/.ledger-project.toml",
+        ".ledger/verdictledger/config.toml",
+        "docs/advanced_features.md",
+        "docs/api_reference.md",
+        "docs/basic_usage.md",
+        "docs/sentence_ending_context.md",
+        "pykokoro/audio_generator.py",
+        "pykokoro/generation_config.py",
+        "pykokoro/onnx_backend.py",
+        "pykokoro/prepared_g2p.py",
+        "pykokoro/request_renderer.py",
+        "pykokoro/short_sentence_handler.py",
+        "tests/test_audio_generator_performance.py",
+        "tests/test_generation_config.py",
+        "tests/test_request_renderer.py",
+        "tests/test_synthesis_config.py",
+        "tests/test_synthesis_identity.py"
+      ],
+      "sha": "6d15c2fd087bd866635253883da8962b390698ae",
+      "short_sha": "6d15c2f",
+      "source_ref": "git:6d15c2fd087bd866635253883da8962b390698ae"
+    },
+    {
+      "additions": 48,
+      "deletions": 32,
+      "patch_file": "e548bc67f8ea7f57c352d815618c647948b9bcb0.patch",
+      "patch_sha256": "750898f496eb9333c48caf00ec9ba17d051848e6aad238396e26ab3b6f0b29ab",
+      "paths": [
+        "docs/advanced_features.md",
+        "docs/api_reference.md",
+        "docs/basic_usage.md",
+        "docs/index.md",
+        "docs/sentence_ending_context.md",
+        "pykokoro/synthesis_config.py",
+        "tests/test_request_renderer.py",
+        "tests/test_synthesis_config.py"
+      ],
+      "sha": "e548bc67f8ea7f57c352d815618c647948b9bcb0",
+      "short_sha": "e548bc6",
+      "source_ref": "git:e548bc67f8ea7f57c352d815618c647948b9bcb0"
+    },
+    {
+      "additions": 441,
+      "deletions": 9,
+      "patch_file": "67dabfe04f230ec48e76a9ec29ee2a312768a0f5.patch",
+      "patch_sha256": "c21d2ff1f673ed6386e776d304d76633d7caf8ae2170ee0e7cc16796738469b6",
+      "paths": [
+        "docs/sentence_ending_context.md",
+        "pykokoro/short_sentence_handler.py",
+        "tests/test_audio_generator_performance.py",
+        "tests/test_short_sentence_handler.py",
+        "tests/test_synthesis_identity.py"
+      ],
+      "sha": "67dabfe04f230ec48e76a9ec29ee2a312768a0f5",
+      "short_sha": "67dabfe",
+      "source_ref": "git:67dabfe04f230ec48e76a9ec29ee2a312768a0f5"
+    }
+  ],
+  "git_base_ref": "fe68fa6c6a737fb317bc8c93ab4d8712a1c15915",
+  "git_base_sha": "fe68fa6c6a737fb317bc8c93ab4d8712a1c15915",
+  "git_head_ref": "67dabfe04f230ec48e76a9ec29ee2a312768a0f5",
+  "git_head_sha": "67dabfe04f230ec48e76a9ec29ee2a312768a0f5",
+  "git_object_format": "sha1",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "0.10.15",
+  "schema_version": 1
+}

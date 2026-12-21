@@ -1,0 +1,562 @@
+ docs/sentence_ending_context.md           |  18 +++-
+ pykokoro/short_sentence_handler.py        |  93 +++++++++++++++-
+ tests/test_audio_generator_performance.py | 162 ++++++++++++++++++++++++++++
+ tests/test_short_sentence_handler.py      | 171 ++++++++++++++++++++++++++++++
+ tests/test_synthesis_identity.py          |   6 +-
+ 5 files changed, 441 insertions(+), 9 deletions(-)
+
+diff --git a/docs/sentence_ending_context.md b/docs/sentence_ending_context.md
+index b86a05d..ccd2ffc 100644
+--- a/docs/sentence_ending_context.md
++++ b/docs/sentence_ending_context.md
+@@ -49,10 +49,20 @@ inference, an unsafe crop triggers a body-only rerender with the same configured
+ It never truncates the contextual token sequence or returns the full synthetic
+ continuation as a successful crop. Normal ONNX inference errors still surface as errors.
+
+-A successful crop keeps target word timings within the cropped sample range and rebases
+-their sample offsets. `AudioOutputPolicy.PRESERVE_SILENCE` remains compatible: the
+-semantic context crop still runs, while generic silence trimming remains disabled. `RAW`
+-is excluded so raw sample identity is unchanged.
++Timing-position reconciliation is intentionally narrow. When a token for a closing
++parenthesis has no phonemes but reports one space, PyKokoro removes that space from the
++timing span only if tokenizing the full phoneme string produces the exact returned model
++IDs, all token character spans match the prepared context text in order, and exactly one
++candidate makes the token spans match those IDs. Matching totals alone are not
++sufficient. Ambiguous candidates, invalid boundaries, or any other ID mismatch remain
++unresolved and retain the existing body-only fallback. The correction validates
++model-position accounting only; it does not prove that the target speech is complete or
++that a crop is acoustically safe. Body-only fallback is not a guarantee of complete or
++perceptually correct speech. A successful crop keeps target word timings within the
++cropped sample range and rebases their sample offsets.
++`AudioOutputPolicy.PRESERVE_SILENCE` remains compatible: the semantic context crop still
++runs, while generic silence trimming remains disabled. `RAW` is excluded so raw sample
++identity is unchanged.
+
+ Context can change target prosody and costs an extra inference. Model timings are
+ estimates, not proof that a final consonant survived or that continuation is inaudible.
+diff --git a/pykokoro/short_sentence_handler.py b/pykokoro/short_sentence_handler.py
+index ad443c0..e74c6b6 100644
+--- a/pykokoro/short_sentence_handler.py
++++ b/pykokoro/short_sentence_handler.py
+@@ -490,11 +490,15 @@ def phonemize_short_sentence_phrase(
+     )
+     phonemes = getattr(result, "phonemes", None) or getattr(result, "phoneme", "")
+     tokens = getattr(result, "ids", None) or getattr(result, "token_ids", [])
++    raw_tokens = getattr(result, "tokens", [])
+     timing_tokens = _build_timing_tokens(
+-        getattr(result, "tokens", []),
++        raw_tokens,
+         segment_start=segment_start,
+         segment_end=segment_end,
+         tokenize=tokenize,
++        phrase_text=phrase_text,
++        full_phonemes=str(phonemes),
++        full_token_ids=tokens,
+     )
+     return str(phonemes), list(tokens), timing_tokens
+
+@@ -1076,9 +1080,13 @@ def _build_timing_tokens(
+     segment_start: int,
+     segment_end: int,
+     tokenize: Callable[[str], list[int]] | None = None,
++    phrase_text: str | None = None,
++    full_phonemes: str | None = None,
++    full_token_ids: Sequence[int] | None = None,
+ ) -> list[dict[str, object]]:
++    raw_tokens = list(cast(Sequence[object], tokens or ()))
+     timing_tokens: list[dict[str, object]] = []
+-    for token in cast(list[object], tokens or []):
++    for token in raw_tokens:
+         phonemes = str(_token_attr(token, "phonemes") or _token_attr(token, "phoneme") or "")
+         text = str(_token_attr(token, "text") or "")
+         whitespace = str(_token_attr(token, "whitespace") or "")
+@@ -1134,9 +1142,90 @@ def _build_timing_tokens(
+                 model_span_token_count=model_span_token_count,
+             ).to_dict()
+         )
++    if (
++        tokenize is not None
++        and phrase_text is not None
++        and full_phonemes is not None
++        and full_token_ids is not None
++    ):
++        _reconcile_empty_parenthesis_whitespace(
++            raw_tokens,
++            timing_tokens,
++            phrase_text=phrase_text,
++            full_phonemes=full_phonemes,
++            full_token_ids=full_token_ids,
++            tokenize=tokenize,
++        )
+     return timing_tokens
+
+
++def _reconcile_empty_parenthesis_whitespace(
++    raw_tokens: list[object],
++    timing_tokens: list[dict[str, object]],
++    *,
++    phrase_text: str,
++    full_phonemes: str,
++    full_token_ids: Sequence[int],
++    tokenize: Callable[[str], list[int]],
++) -> None:
++    encoded_full = tokenize(full_phonemes)
++    expected_ids = list(full_token_ids)
++    if encoded_full != expected_ids or len(raw_tokens) != len(timing_tokens):
++        return
++    span_ids: list[list[int]] = []
++    speech_ids: list[list[int]] = []
++    candidates: list[int] = []
++    previous_end = 0
++    for index, token in enumerate(raw_tokens):
++        raw_text = _token_attr(token, "text")
++        char_start = _token_attr(token, "char_start")
++        char_end = _token_attr(token, "char_end")
++        if (
++            not isinstance(raw_text, str)
++            or not isinstance(char_start, int)
++            or isinstance(char_start, bool)
++            or not isinstance(char_end, int)
++            or isinstance(char_end, bool)
++            or char_start < previous_end
++            or char_end < char_start
++            or char_end > len(phrase_text)
++            or phrase_text[char_start:char_end] != raw_text
++        ):
++            return
++        previous_end = char_end
++        phonemes = str(_token_attr(token, "phonemes") or _token_attr(token, "phoneme") or "")
++        whitespace = str(_token_attr(token, "whitespace") or "")
++        token_speech_ids = tokenize(phonemes)
++        token_span_ids = tokenize(phonemes + whitespace)
++        timing_token = timing_tokens[index]
++        if timing_token.get("model_token_count") != len(token_speech_ids) or timing_token.get(
++            "model_span_token_count"
++        ) != len(token_span_ids):
++            return
++        speech_ids.append(token_speech_ids)
++        span_ids.append(token_span_ids)
++        if (
++            raw_text == ")"
++            and not phonemes
++            and whitespace == " "
++            and not token_speech_ids
++            and len(token_span_ids) == 1
++        ):
++            candidates.append(index)
++    matches: list[int] = []
++    for candidate in candidates:
++        candidate_ids = [
++            token_id
++            for token_index, piece in enumerate(span_ids)
++            for token_id in (speech_ids[token_index] if token_index == candidate else piece)
++        ]
++        if candidate_ids == expected_ids:
++            matches.append(candidate)
++    if len(matches) == 1:
++        index = matches[0]
++        timing_tokens[index]["model_span_token_count"] = len(speech_ids[index])
++
++
+ def _token_attr(token: object, name: str) -> object:
+     value = getattr(token, name, None)
+     if value is not None:
+diff --git a/tests/test_audio_generator_performance.py b/tests/test_audio_generator_performance.py
+index 924e3be..7e6fb69 100644
+--- a/tests/test_audio_generator_performance.py
++++ b/tests/test_audio_generator_performance.py
+@@ -12,6 +12,7 @@ from pykokoro.short_sentence_handler import (
+     MAX_PHONEME_LENGTH,
+     ShortSentenceConfig,
+     apply_sentence_ending_context,
++    phonemize_short_sentence_phrase,
+ )
+ from pykokoro.types import G2PAlignmentToken, PhonemeSegment, Trace, WordTiming
+ from pykokoro.voice_level import VoiceLevelConfig
+@@ -757,6 +758,167 @@ def test_sentence_ending_context_word_timings_are_target_only_and_rebased() -> N
+     )
+
+
++def test_parenthetical_context_join_keeps_target_timings_and_excludes_continuation() -> None:
++    segment_text = "Wait (now)"
++    phoneme_text = "wˈAt nˈWðˌə"
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    def context_phonemizer(text: str, language: str) -> SimpleNamespace:
++        assert text == "Wait (now) The"
++        assert language == "en-us"
++        return SimpleNamespace(
++            phonemes=phoneme_text,
++            token_ids=tokenize(phoneme_text),
++            tokens=(
++                SimpleNamespace(
++                    text="Wait",
++                    char_start=0,
++                    char_end=4,
++                    meta={"phonemes": "wˈAt", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text="(",
++                    char_start=5,
++                    char_end=6,
++                    meta={"phonemes": "", "whitespace": ""},
++                ),
++                SimpleNamespace(
++                    text="now",
++                    char_start=6,
++                    char_end=9,
++                    meta={"phonemes": "nˈW", "whitespace": ""},
++                ),
++                SimpleNamespace(
++                    text=")",
++                    char_start=9,
++                    char_end=10,
++                    meta={"phonemes": "", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text="The",
++                    char_start=11,
++                    char_end=14,
++                    meta={"phonemes": "ðˌə", "whitespace": ""},
++                ),
++            ),
++        )
++
++    segment = PhonemeSegment(
++        id="ending:parenthetical",
++        segment_id="ending",
++        phoneme_id=0,
++        text=segment_text,
++        phonemes="body-phonemes",
++        tokens=[],
++        lang="en-us",
++        char_start=100,
++        char_end=100 + len(segment_text),
++    )
++    _, token_ids, timing_tokens = phonemize_short_sentence_phrase(
++        segment,
++        "{segment} The",
++        context_phonemizer=context_phonemizer,
++        tokenize=tokenize,
++    )
++    assert [token["is_target"] for token in timing_tokens] == [True, True, True, True, False]
++    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(token_ids)
++    segment.phonemes = phoneme_text
++    segment.tokens = token_ids
++    segment.engine_metadata = {
++        _SENTENCE_ENDING_CONTEXT_META_KEY: {
++            "generated_token_count": len(token_ids),
++            "timing_tokens": timing_tokens,
++        }
++    }
++
++    generator, _ = _generator(inference_cache_enabled=False)
++    timings = generator._map_pred_dur_to_word_timings(
++        segment,
++        np.asarray([0.0, *([1.0] * len(token_ids)), 0.0], dtype=np.float32),
++        10_000,
++    )
++
++    assert [timing.text for timing in timings] == ["Wait", "now"]
++    assert [(timing.char_start, timing.char_end) for timing in timings] == [(100, 104), (106, 109)]
++    assert all(timing.end_sample <= 10_000 for timing in timings)
++
++
++def test_ambiguous_parenthesis_alignment_falls_back_to_body_only() -> None:
++    phoneme_text = " ðˌə"
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    context_tokens = tokenize(phoneme_text)
++    timing_tokens = [
++        {
++            "text": ")",
++            "phonemes": "",
++            "whitespace": " ",
++            "is_target": True,
++            "char_start": 0,
++            "char_end": 1,
++            "model_token_count": 0,
++            "model_span_token_count": 1,
++        },
++        {
++            "text": ")",
++            "phonemes": "",
++            "whitespace": " ",
++            "is_target": True,
++            "char_start": 1,
++            "char_end": 2,
++            "model_token_count": 0,
++            "model_span_token_count": 1,
++        },
++        {
++            "text": "The",
++            "phonemes": "ðˌə",
++            "whitespace": "",
++            "is_target": False,
++            "char_start": None,
++            "char_end": None,
++            "model_token_count": 3,
++            "model_span_token_count": 3,
++        },
++    ]
++    metadata = {
++        "kind": "sentence-ending-context",
++        "context_status": "ready",
++        "generated_token_count": len(context_tokens),
++        "timing_tokens": timing_tokens,
++        "fallback_phonemes": "body-phonemes",
++        "fallback_tokens": [9],
++    }
++    segment = PhonemeSegment(
++        id="ending:ambiguous-parentheses",
++        segment_id="ending",
++        phoneme_id=0,
++        text="))",
++        phonemes="context-phonemes",
++        tokens=context_tokens,
++        lang="en-us",
++        char_end=2,
++        engine_metadata={_SENTENCE_ENDING_CONTEXT_META_KEY: metadata},
++    )
++    session = _ContextSession([(1800, [0.0, 1.0, 1.0, 1.0, 1.0, 0.0]), (600, [0.0, 1.0, 0.0])])
++    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
++    trace = Trace()
++
++    result = generator._generate_raw_audio_segments(
++        [segment], np.zeros((2, 256), dtype=np.float32), 1.0, trace
++    )
++
++    assert session.calls == [(context_tokens, "en-us"), ([9], "en-us")]
++    assert result[0].phonemes == "body-phonemes"
++    assert result[0].tokens == [9]
++    assert _SENTENCE_ENDING_CONTEXT_META_KEY not in (result[0].engine_metadata or {})
++    assert trace.counters["sentence_ending_context_body_only_fallback"] == 1
++    assert any("timing-model-position-mismatch" in warning for warning in trace.warnings)
++
++
+ def test_sentence_ending_context_crop_rebases_target_word_timings() -> None:
+     metadata = _phrase_metadata(cutter="timestamp-adaptive")
+     metadata.update(
+diff --git a/tests/test_short_sentence_handler.py b/tests/test_short_sentence_handler.py
+index 966fc97..accf298 100644
+--- a/tests/test_short_sentence_handler.py
++++ b/tests/test_short_sentence_handler.py
+@@ -14,11 +14,13 @@ from pykokoro.short_sentence_handler import (
+     apply_short_sentence_mode,
+     is_segment_empty,
+     is_segment_short,
++    phonemize_short_sentence_phrase,
+ )
+ from pykokoro.short_sentence_phrases import (
+     ShortSentencePhraseSet,
+     resolve_short_sentence_phrase_language,
+ )
++from pykokoro.synthesis_types import LinguisticToken
+ from pykokoro.types import PhonemeSegment
+
+
+@@ -268,6 +270,175 @@ def test_phrase_timing_tokens_infer_model_geometry_from_tokenizer() -> None:
+     assert timing_tokens[1]["is_target"] is True
+
+
++@pytest.mark.parametrize(
++    "annotations",
++    [(), (LinguisticToken(0, 4, text="Wait"),)],
++    ids=("unannotated", "annotated"),
++)
++def test_empty_closing_parenthesis_whitespace_reconciles_with_exact_model_ids(
++    annotations: tuple[LinguisticToken, ...],
++) -> None:
++    segment = make_segment("Wait (now)", "wˈAt nˈW")
++    phoneme_text = "wˈAt nˈWðˌə"
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    calls: list[tuple[str, str, tuple[LinguisticToken, ...] | None]] = []
++
++    def context_phonemizer(
++        text: str,
++        language: str,
++        received_annotations: tuple[LinguisticToken, ...] | None = None,
++    ) -> SimpleNamespace:
++        calls.append((text, language, received_annotations))
++        return SimpleNamespace(
++            phonemes=phoneme_text,
++            token_ids=tokenize(phoneme_text),
++            tokens=(
++                SimpleNamespace(
++                    text="Wait",
++                    char_start=0,
++                    char_end=4,
++                    meta={"phonemes": "wˈAt", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text="(",
++                    char_start=5,
++                    char_end=6,
++                    meta={"phonemes": "", "whitespace": ""},
++                ),
++                SimpleNamespace(
++                    text="now",
++                    char_start=6,
++                    char_end=9,
++                    meta={"phonemes": "nˈW", "whitespace": ""},
++                ),
++                SimpleNamespace(
++                    text=")",
++                    char_start=9,
++                    char_end=10,
++                    meta={"phonemes": "", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text="The",
++                    char_start=11,
++                    char_end=14,
++                    meta={"phonemes": "ðˌə", "whitespace": ""},
++                ),
++            ),
++        )
++
++    phonemes, tokens, timing_tokens = phonemize_short_sentence_phrase(
++        segment,
++        "{segment} The",
++        context_phonemizer=context_phonemizer,
++        tokenize=tokenize,
++        context_annotations=annotations,
++    )
++
++    assert calls == [("Wait (now) The", "en-us", annotations or None)]
++    assert phonemes == phoneme_text
++    assert tokens == tokenize(phoneme_text)
++    assert [token["is_target"] for token in timing_tokens] == [True, True, True, True, False]
++    assert timing_tokens[3]["phonemes"] == ""
++    assert timing_tokens[3]["whitespace"] == " "
++    assert [token["model_span_token_count"] for token in timing_tokens] == [5, 0, 3, 0, 3]
++    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(tokens)
++
++
++def test_invalid_parenthesis_character_boundary_keeps_unreconciled_geometry() -> None:
++    segment = make_segment("Wait)", "wˈAt")
++    phoneme_text = "wˈAtðˌə"
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    def context_phonemizer(text: str, language: str) -> SimpleNamespace:
++        assert text == "Wait) The"
++        assert language == "en-us"
++        return SimpleNamespace(
++            phonemes=phoneme_text,
++            token_ids=tokenize(phoneme_text),
++            tokens=(
++                SimpleNamespace(
++                    text="Wait",
++                    char_start=0,
++                    char_end=4,
++                    meta={"phonemes": "wˈAt", "whitespace": ""},
++                ),
++                SimpleNamespace(
++                    text=")",
++                    char_start=3,
++                    char_end=4,
++                    meta={"phonemes": "", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text="The",
++                    char_start=6,
++                    char_end=9,
++                    meta={"phonemes": "ðˌə", "whitespace": ""},
++                ),
++            ),
++        )
++
++    _, tokens, timing_tokens = phonemize_short_sentence_phrase(
++        segment,
++        "{segment} The",
++        context_phonemizer=context_phonemizer,
++        tokenize=tokenize,
++    )
++
++    assert [token["model_span_token_count"] for token in timing_tokens] == [4, 1, 3]
++    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(tokens) + 1
++
++
++def test_ambiguous_empty_parenthesis_whitespace_keeps_unreconciled_geometry() -> None:
++    segment = make_segment("))", "")
++    phoneme_text = " ðˌə"
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    def context_phonemizer(text: str, language: str) -> SimpleNamespace:
++        assert text == ")) The"
++        assert language == "en-us"
++        return SimpleNamespace(
++            phonemes=phoneme_text,
++            token_ids=tokenize(phoneme_text),
++            tokens=(
++                SimpleNamespace(
++                    text=")",
++                    char_start=0,
++                    char_end=1,
++                    meta={"phonemes": "", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text=")",
++                    char_start=1,
++                    char_end=2,
++                    meta={"phonemes": "", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text="The",
++                    char_start=3,
++                    char_end=6,
++                    meta={"phonemes": "ðˌə", "whitespace": ""},
++                ),
++            ),
++        )
++
++    _, tokens, timing_tokens = phonemize_short_sentence_phrase(
++        segment,
++        "{segment} The",
++        context_phonemizer=context_phonemizer,
++        tokenize=tokenize,
++    )
++
++    assert [token["model_span_token_count"] for token in timing_tokens] == [1, 1, 3]
++    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(tokens) + 1
++
++
+ def test_unsupported_phrase_language_uses_wrap_without_english_context() -> None:
+     config = ShortSentenceConfig(resolve_mode="phrase")
+     segment = make_segment("word", "abc")
+diff --git a/tests/test_synthesis_identity.py b/tests/test_synthesis_identity.py
+index 4bb34b9..e97f439 100644
+--- a/tests/test_synthesis_identity.py
++++ b/tests/test_synthesis_identity.py
+@@ -61,7 +61,7 @@ def test_sentence_ending_context_identity_is_effective_and_voice_scoped() -> Non
+
+     assert enabled.sentence_ending_context is True
+     assert disabled.sentence_ending_context is False
+-    assert other.sentence_ending_context is False
++    assert other.sentence_ending_context is True
+     assert enabled.cache_key != disabled.cache_key
+     other_disabled_config = SynthesisConfig(
+         generation=GenerationConfig(enable_sentence_ending_context=False),
+@@ -77,9 +77,9 @@ def test_sentence_ending_context_identity_is_effective_and_voice_scoped() -> Non
+
+     assert enabled.sentence_ending_context is True
+     assert disabled.sentence_ending_context is False
+-    assert other.sentence_ending_context is False
++    assert other.sentence_ending_context is True
+     assert enabled.cache_key != disabled.cache_key
+-    assert other.cache_key == other_disabled.cache_key
++    assert other.cache_key != other_disabled.cache_key
+
+
+ def test_synthesis_identity_includes_semantic_say_as_values() -> None:

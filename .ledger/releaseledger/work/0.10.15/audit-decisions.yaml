@@ -1,0 +1,104 @@
+rows:
+  - sha: 9169f55df86aed0c54f08aed6fadcfc1fab3566e
+    inspected: true
+    inspected_paths:
+      - .ledger/conceptledger/.ledger-project.toml
+      - .ledger/conceptledger/config.toml
+      - .ledger/ledger.toml
+      - .ledger/planledger/.ledger-project.toml
+      - .ledger/planledger/config.toml
+      - benchmarks/sentence_ending_context_compare.py
+      - docs/advanced_features.md
+      - docs/api_reference.md
+      - docs/basic_usage.md
+      - docs/index.md
+      - docs/sentence_ending_context.md
+      - pykokoro/audio_generator.py
+      - pykokoro/generation_config.py
+      - pykokoro/onnx_backend.py
+      - pykokoro/request_renderer.py
+      - pykokoro/short_sentence_handler.py
+      - pykokoro/synthesis_config.py
+      - pykokoro/synthesis_identity.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_generation_config.py
+      - tests/test_request_renderer.py
+      - tests/test_synthesis_config.py
+      - tests/test_synthesis_identity.py
+      - tests/typecheck/public_api.py
+    observed_behavior:
+      Contextual inference and timestamp-based cropping can improve sentence endings for
+      eligible AV_brody requests, with body-only fallback.
+    public_impact: public
+    decision: accepted
+    target_entry_key: null
+    target_entry_id: null
+    notes: ""
+    stale: false
+  - sha: 6d15c2fd087bd866635253883da8962b390698ae
+    inspected: true
+    inspected_paths:
+      - .ledger/ledger.toml
+      - .ledger/verdictledger/.ledger-project.toml
+      - .ledger/verdictledger/config.toml
+      - docs/advanced_features.md
+      - docs/api_reference.md
+      - docs/basic_usage.md
+      - docs/sentence_ending_context.md
+      - pykokoro/audio_generator.py
+      - pykokoro/generation_config.py
+      - pykokoro/onnx_backend.py
+      - pykokoro/prepared_g2p.py
+      - pykokoro/request_renderer.py
+      - pykokoro/short_sentence_handler.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_generation_config.py
+      - tests/test_request_renderer.py
+      - tests/test_synthesis_config.py
+      - tests/test_synthesis_identity.py
+    observed_behavior:
+      Context is enabled by default for eligible requests, with an explicit opt-out and
+      preservation of source linguistic tokens.
+    public_impact: public
+    decision: accepted
+    target_entry_key: null
+    target_entry_id: null
+    notes: ""
+    stale: false
+  - sha: e548bc67f8ea7f57c352d815618c647948b9bcb0
+    inspected: true
+    inspected_paths:
+      - docs/advanced_features.md
+      - docs/api_reference.md
+      - docs/basic_usage.md
+      - docs/index.md
+      - docs/sentence_ending_context.md
+      - pykokoro/synthesis_config.py
+      - tests/test_request_renderer.py
+      - tests/test_synthesis_config.py
+    observed_behavior:
+      Eligible English AKinVox voices now also include AV_ariala, AV_david, AV_elliott
+      and AV_ralph.
+    public_impact: public
+    decision: accepted
+    target_entry_key: null
+    target_entry_id: null
+    notes: ""
+    stale: false
+  - sha: 67dabfe04f230ec48e76a9ec29ee2a312768a0f5
+    inspected: true
+    inspected_paths:
+      - docs/sentence_ending_context.md
+      - pykokoro/short_sentence_handler.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_short_sentence_handler.py
+      - tests/test_synthesis_identity.py
+    observed_behavior:
+      Reconciles timing-token whitespace after silent closing parentheses when model
+      token IDs match unambiguously.
+    public_impact: public
+    decision: accepted
+    target_entry_key: null
+    target_entry_id: null
+    notes: ""
+    stale: false

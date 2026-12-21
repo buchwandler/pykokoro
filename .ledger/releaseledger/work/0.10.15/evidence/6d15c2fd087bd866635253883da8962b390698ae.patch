@@ -1,0 +1,753 @@
+ .ledger/ledger.toml                        |  7 +++
+ .ledger/verdictledger/.ledger-project.toml |  6 +++
+ .ledger/verdictledger/config.toml          |  6 +++
+ docs/advanced_features.md                  |  9 ++--
+ docs/api_reference.md                      |  3 +-
+ docs/basic_usage.md                        |  6 +--
+ docs/sentence_ending_context.md            | 54 +++++++++++++-----------
+ pykokoro/audio_generator.py                | 21 ++++++++-
+ pykokoro/generation_config.py              |  4 +-
+ pykokoro/onnx_backend.py                   |  4 +-
+ pykokoro/prepared_g2p.py                   | 16 +++++--
+ pykokoro/request_renderer.py               | 28 ++++++++----
+ pykokoro/short_sentence_handler.py         | 25 ++++++++---
+ tests/test_audio_generator_performance.py  | 34 ++++++++++++++-
+ tests/test_generation_config.py            |  2 +-
+ tests/test_request_renderer.py             | 68 ++++++++++++++++++++++++++----
+ tests/test_synthesis_config.py             | 20 ++++-----
+ tests/test_synthesis_identity.py           |  1 -
+ 18 files changed, 237 insertions(+), 77 deletions(-)
+
+diff --git a/.ledger/ledger.toml b/.ledger/ledger.toml
+index 07cbf7d..5867e19 100644
+--- a/.ledger/ledger.toml
++++ b/.ledger/ledger.toml
+@@ -27,3 +27,10 @@ storage = "cache"
+ [ledgers.planledger.mounts.data]
+ storage = "external"
+ root = "../ledger"
++
++[ledgers.verdictledger.mounts.data]
++storage = "external"
++root = "../ledger"
++
++[ledgers.verdictledger.mounts.cache]
++storage = "cache"
+diff --git a/.ledger/verdictledger/.ledger-project.toml b/.ledger/verdictledger/.ledger-project.toml
+new file mode 100644
+index 0000000..dcd89e8
+--- /dev/null
++++ b/.ledger/verdictledger/.ledger-project.toml
+@@ -0,0 +1,6 @@
++schema_version = 1
++layout_version = 3
++project_uuid = "26fbefd4-a9f0-477b-b901-5b130180007c"
++tool = "verdictledger"
++mount = "config"
++storage = "project"
+diff --git a/.ledger/verdictledger/config.toml b/.ledger/verdictledger/config.toml
+new file mode 100644
+index 0000000..b25da7e
+--- /dev/null
++++ b/.ledger/verdictledger/config.toml
+@@ -0,0 +1,6 @@
++# Project-local verdictledger configuration.
++config_version = 1
++
++[ledger]
++code = "vl"
++name = "verdictledger"
+diff --git a/docs/advanced_features.md b/docs/advanced_features.md
+index 64feaf6..b801482 100644
+--- a/docs/advanced_features.md
++++ b/docs/advanced_features.md
+@@ -169,10 +169,11 @@ the context.
+
+ ## Sentence-final context for AV_brody
+
+-This experimental feature is separate from short-sentence handling. It is an explicit
+-opt-in, disabled by default, and currently scoped to English AKinVox `AV_brody`. See
+-[sentence-ending context](sentence_ending_context.md) for its evidence gate, RAW
+-behavior, fallback diagnostics, limitations, and downstream compatibility.
++This experimental feature is separate from short-sentence handling. It is automatically
++enabled for eligible English AKinVox `AV_brody` requests and can be disabled through
++`GenerationConfig(enable_sentence_ending_context=False)`. See
++[sentence-ending context](sentence_ending_context.md) for limitations, fallback
++diagnostics, and downstream behavior.
+
+ ## Short-sentence modes
+
+diff --git a/docs/api_reference.md b/docs/api_reference.md
+index 2e5fc54..5f90058 100644
+--- a/docs/api_reference.md
++++ b/docs/api_reference.md
+@@ -239,7 +239,8 @@ Short-sentence handling is disabled unless explicitly enabled with `ShortSentenc
+ or `GenerationConfig.enable_short_sentence`.
+
+ Sentence-ending context for English AKinVox `AV_brody` is a separate experimental
+-feature, disabled by default with `GenerationConfig.enable_sentence_ending_context`. See
++feature, enabled by default for eligible requests and disabled with
++`GenerationConfig(enable_sentence_ending_context=False)`. See
+ [sentence-ending context](sentence_ending_context.md) for scope, diagnostics, fallback
+ behavior, and limitations.
+
+diff --git a/docs/basic_usage.md b/docs/basic_usage.md
+index de165a6..ea71511 100644
+--- a/docs/basic_usage.md
++++ b/docs/basic_usage.md
+@@ -131,9 +131,9 @@ waveform; it is not a composition API.
+   inference with that seed where the model/runtime supports it.
+ - `GenerationConfig.enable_short_sentence` or `SynthesisConfig.short_sentence_config`
+   explicitly enables short-sentence processing; leaving both unset keeps it off.
+-- `GenerationConfig.enable_sentence_ending_context` is a separate experimental opt-in
+-  for eligible English AKinVox `AV_brody` requests. It is disabled by default; see
+-  [sentence-ending context](sentence_ending_context.md) before enabling it.
++- `GenerationConfig.enable_sentence_ending_context` defaults to enabled for eligible
++  English AKinVox `AV_brody` requests. Pass `False` to opt out; see
++  [sentence-ending context](sentence_ending_context.md) for limitations.
+ - `RenderedSegment.synthesis_identity` and `voice_level_applications` expose cache
+   identity and calibration outcomes.
+ - `SynthesisConfig.voice_level` controls optional engine-local voice calibration, not
+diff --git a/docs/sentence_ending_context.md b/docs/sentence_ending_context.md
+index 0b29341..18fb459 100644
+--- a/docs/sentence_ending_context.md
++++ b/docs/sentence_ending_context.md
+@@ -2,11 +2,14 @@
+
+ ## Status and scope
+
+-Sentence-ending context is an experimental, explicit opt-in. It is disabled by default
+-with `GenerationConfig.enable_sentence_ending_context=False`. The local comparison did
+-not establish perceptual benefit or a reliably safe crop, and a user-reported
+-experimental cut contained audible continuation. Do not enable this setting as an
+-application default without new listening evidence.
++Sentence-ending context is automatically enabled for eligible English AKinVox `AV_brody`
++requests. Set `GenerationConfig(enable_sentence_ending_context=False)` to explicitly
++disable it in PyKokoro. The user listened to one locally generated contextual sample and
++reported that it worked. This is useful evidence for the reported sentence, but it does
++not establish a safe crop for every sentence, punctuation mark, or seed. The local
++comparison did not establish general perceptual benefit or a reliably safe crop, and a
++previous experimental cut contained audible continuation. Fallback diagnostics remain
++important.
+
+ The setting can affect only English requests whose effective model identity is GitHub
+ `akinvox-multispeaker-v1` with voice `AV_brody`. Other voices, languages, models, and
+@@ -18,19 +21,18 @@ config = SynthesisConfig(
+     voice="AV_brody",
+     model_source="github",
+     model_variant="akinvox-multispeaker-v1",
+-    generation=GenerationConfig(
+-        lang="en-us",
+-        enable_sentence_ending_context=True,
+-    ),
++    generation=GenerationConfig(lang="en-us"),
+ )
++
++# Opt out for this request/configuration if needed.
++disabled_generation = GenerationConfig(enable_sentence_ending_context=False)
+ ```
+
+-Requests containing caller-supplied phonemes, pronunciation overrides, source linguistic
+-tokens, Requests containing caller-supplied phonemes, pronunciation overrides, source
+-linguistic tokens, or `say_as` spans are not expanded by this feature. PyKokoro emits a
+-warning, and separately configured short-sentence processing remains available. When
+-enabled for an eligible request, sentence-ending context takes precedence over that
+-handler to avoid double context.
++Caller-supplied whole-request phonemes, pronunciation overrides, and `say_as` spans are
++not expanded by this feature. PyKokoro emits a warning and leaves their body-only path
++unchanged. Source linguistic tokens are kept and passed through to contextual G2P. When
++context is eligible, it takes precedence over separately configured short-sentence
++processing to avoid double context.
+
+ ## Rendering and fallback
+
+@@ -54,7 +56,8 @@ is excluded so raw sample identity is unchanged.
+
+ Context can change target prosody and costs an extra inference. Model timings are
+ estimates, not proof that a final consonant survived or that continuation is inaudible.
+-Explicit opt-in does not replace listening tests.
++Automatic activation does not replace listening tests; fallback diagnostics remain
++important.
+
+ ## Diagnostics and identity
+
+@@ -72,15 +75,16 @@ requests do not share an artifact identity.
+ ## Downstream compatibility
+
+ The inspected VoiceRender checkout is `/home/nahrstaedt/src/wandler/voicerender` at
+-revision `8014abdb5223ec1a2f4ce7c76242c9c9aaace482`. Its Kokoro adapter exposes
+-`short_sentence`, but does not advertise or map `enable_sentence_ending_context` into
+-`GenerationConfig`. Its canonical identity includes engine options, but that alone does
+-not implement the option. A downstream follow-up must add validation, mapping, identity
+-coverage, diagnostics propagation, and target-only output tests before VoiceRender users
+-can enable this feature.
++revision `8014abdb5223ec1a2f4ce7c76242c9c9aaace482`. Its Kokoro adapter constructs
++`GenerationConfig` without this option, so the PyKokoro default automatically applies
++for eligible AV_brody requests. VoiceRender does not expose a caller-level opt-out or
++forward the setting yet; that may be added downstream if users need it.
+
+ The inspected Readio checkout is `/home/nahrstaedt/src/wandler/readio` at revision
+ `3231730843cb2bfb94b127bd84598043ca22e4a6`. Readio forwards generic
+-`SpeakRequest.engine_options` through RenderProfile creation or updates, but does not
+-define this PyKokoro-specific setting. It therefore cannot enable the behavior until
+-VoiceRender supports and validates it. No downstream files were changed.
++`SpeakRequest.engine_options` but does not map this PyKokoro-specific setting. Its
++one-shot workflow supplies source linguistic tokens, which PyKokoro now preserves and
++passes to contextual G2P instead of treating them as a reason to skip context. A local
++`readio speak` smoke test with this AV_brody request succeeded at 24 kHz and 105600
++frames without the previous skip warning. The current adapter still does not provide an
++explicit opt-out mapping. No downstream files were changed.
+diff --git a/pykokoro/audio_generator.py b/pykokoro/audio_generator.py
+index 78a52eb..7fb3bb1 100644
+--- a/pykokoro/audio_generator.py
++++ b/pykokoro/audio_generator.py
+@@ -8,7 +8,7 @@ import logging
+ import random
+ import time
+ from collections import OrderedDict
+-from collections.abc import Callable, Mapping
++from collections.abc import Callable, Mapping, Sequence
+ from typing import TYPE_CHECKING, Any, Literal, cast
+
+ import numpy as np
+@@ -44,6 +44,7 @@ from .voice_manager import normalize_voice_style
+
+ if TYPE_CHECKING:
+     from .short_sentence_handler import ShortSentenceConfig
++    from .synthesis_types import LinguisticToken
+     from .types import Trace
+
+ logger = logging.getLogger(__name__)
+@@ -677,9 +678,10 @@ class AudioGenerator:
+         segments: list[PhonemeSegment],
+         enable_short_sentence_override: bool | None,
+         random_seed: int | None = None,
+-        context_phonemizer: Callable[[str, str], Any] | None = None,
++        context_phonemizer: Callable[..., Any] | None = None,
+         audio_output_policy: AudioOutputPolicy = AudioOutputPolicy.PROCESSED,
+         enable_sentence_ending_context: bool = False,
++        context_annotations: Sequence[LinguisticToken] = (),
+     ) -> list[PhonemeSegment]:
+         from .short_sentence_handler import is_segment_empty, is_segment_short
+
+@@ -730,6 +732,21 @@ class AudioGenerator:
+                     tokens,
+                     self._tokenizer.tokenize,
+                     context_phonemizer=context_phonemizer,
++                    context_annotations=tuple(
++                        dataclasses.replace(
++                            annotation,
++                            start=annotation.start - (segment.char_start or 0),
++                            end=annotation.end - (segment.char_start or 0),
++                        )
++                        for annotation in context_annotations
++                        if annotation.start >= (segment.char_start or 0)
++                        and annotation.end
++                        <= (
++                            segment.char_end
++                            if segment.char_end is not None
++                            else (segment.char_start or 0) + len(segment.text)
++                        )
++                    ),
+                 )
+                 phonemes = sentence_context.phonemes
+                 tokens = sentence_context.tokens
+diff --git a/pykokoro/generation_config.py b/pykokoro/generation_config.py
+index 4f97a04..b6b8dfc 100644
+--- a/pykokoro/generation_config.py
++++ b/pykokoro/generation_config.py
+@@ -11,13 +11,13 @@ from .exceptions import ConfigurationError
+
+ @dataclass(frozen=True, slots=True)
+ class GenerationConfig:
+-    """Acoustic speed, default language, and explicit inference feature overrides."""
++    """Acoustic speed, default language, and inference feature settings."""
+
+     speed: float = 1.0
+     lang: str | None = None
+     random_seed: int | None = None
+     enable_short_sentence: bool | None = None
+-    enable_sentence_ending_context: bool = False
++    enable_sentence_ending_context: bool = True
+
+     def __post_init__(self) -> None:
+         if isinstance(self.speed, bool) or not isinstance(self.speed, Real):
+diff --git a/pykokoro/onnx_backend.py b/pykokoro/onnx_backend.py
+index 42e7abf..d078e42 100644
+--- a/pykokoro/onnx_backend.py
++++ b/pykokoro/onnx_backend.py
+@@ -593,9 +593,10 @@ class Kokoro:
+         segments: list[PhonemeSegment],
+         enable_short_sentence_override: bool | None,
+         random_seed: int | None = None,
+-        context_phonemizer: Callable[[str, str], Any] | None = None,
++        context_phonemizer: Callable[..., Any] | None = None,
+         audio_output_policy: AudioOutputPolicy = AudioOutputPolicy.PROCESSED,
+         enable_sentence_ending_context: bool = False,
++        context_annotations: Sequence[Any] = (),
+     ) -> list[PhonemeSegment]:
+         """Preprocess phoneme segments for short sentence handling."""
+         self._init_kokoro()
+@@ -607,6 +608,7 @@ class Kokoro:
+             context_phonemizer=context_phonemizer,
+             audio_output_policy=audio_output_policy,
+             enable_sentence_ending_context=enable_sentence_ending_context,
++            context_annotations=context_annotations,
+         )
+
+     def generate_raw_audio_segments(
+diff --git a/pykokoro/prepared_g2p.py b/pykokoro/prepared_g2p.py
+index e66fe0f..0e40d56 100644
+--- a/pykokoro/prepared_g2p.py
++++ b/pykokoro/prepared_g2p.py
+@@ -3,7 +3,7 @@
+ from __future__ import annotations
+
+ import threading
+-from collections.abc import Mapping
++from collections.abc import Mapping, Sequence
+ from dataclasses import dataclass, replace
+ from typing import Any
+
+@@ -136,7 +136,13 @@ class PreparedG2PAdapter:
+             diagnostics=warnings,
+         )
+
+-    def phonemize_context(self, text: str, language: str, config: SynthesisConfig) -> Any:
++    def phonemize_context(
++        self,
++        text: str,
++        language: str,
++        config: SynthesisConfig,
++        annotations: Sequence[LinguisticToken] = (),
++    ) -> Any:
+         """Use the cached prepared-text frontend for engine-generated short-sentence context."""
+         g2p_module = self._load()
+         target_model, profile = self._model_target(config)
+@@ -150,11 +156,15 @@ class PreparedG2PAdapter:
+             if routing is None or routing.mode == "off"
+             else {"mode": routing.mode, "languages": routing.languages}
+         )
++        projection = project_frontend_text(text, ())
++        prepared_annotations = tuple(
++            self._to_annotation(annotation, projection) for annotation in annotations
++        )
+         return g2p_module.phonemize_prepared(
+             text,
+             language=language,
+             overrides=None,
+-            annotations=None,
++            annotations=prepared_annotations or None,
+             return_ids=True,
+             return_phonemes=True,
+             alignment="span",
+diff --git a/pykokoro/request_renderer.py b/pykokoro/request_renderer.py
+index 71d795b..34a74c4 100644
+--- a/pykokoro/request_renderer.py
++++ b/pykokoro/request_renderer.py
+@@ -4,7 +4,7 @@ from __future__ import annotations
+
+ import logging
+ import re
+-from collections.abc import Callable
++from collections.abc import Callable, Sequence
+ from dataclasses import replace
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any, Protocol
+@@ -26,6 +26,7 @@ from .model_profiles import get_model_profile
+ if TYPE_CHECKING:
+     from .prepared_g2p import PreparedSynthesis
+     from .reference_audio import PreparedReferenceAudio
++    from .synthesis_types import LinguisticToken
+ from .reference_voice import ReferenceVoice
+ from .synthesis_config import (
+     AudioOutputPolicy,
+@@ -74,8 +75,13 @@ def _call_backend_operation(
+
+
+ class _RequestG2PAdapter(Protocol):
+-    def phonemize_context(self, text: str, language: str, config: SynthesisConfig) -> Any: ...
+-
++    def phonemize_context(
++        self,
++        text: str,
++        language: str,
++        config: SynthesisConfig,
++        annotations: Sequence[LinguisticToken] = (),
++    ) -> Any: ...
+     def phonemize(
+         self, segment: SynthesisSegment, config: SynthesisConfig
+     ) -> PreparedSynthesis: ...
+@@ -139,10 +145,7 @@ class OnnxRequestRenderer:
+             resolved, language=request.language, voice=resolved.voice
+         )
+         if use_sentence_ending_context and (
+-            request.phonemes is not None
+-            or request.pronunciation_overrides
+-            or request.tokens
+-            or request.say_as
++            request.phonemes is not None or request.pronunciation_overrides or request.say_as
+         ):
+             message = (
+                 "Sentence-ending context skipped because the request contains explicit "
+@@ -234,8 +237,14 @@ class OnnxRequestRenderer:
+                     details={"operation": "resolve_voice_style", "request_id": request.id},
+                 ) from exc
+
+-        def context_phonemizer(text: str, language: str) -> Any:
+-            return self._g2p_adapter.phonemize_context(text, language, resolved)
++        def context_phonemizer(
++            text: str,
++            language: str,
++            annotations: Sequence[LinguisticToken] = (),
++        ) -> Any:
++            return self._g2p_adapter.phonemize_context(
++                text, language, resolved, annotations=annotations
++            )
+
+         phoneme_segments = _call_backend_operation(
+             lambda: backend.preprocess_segments(
+@@ -245,6 +254,7 @@ class OnnxRequestRenderer:
+                 context_phonemizer=context_phonemizer,
+                 audio_output_policy=resolved.audio_output_policy,
+                 enable_sentence_ending_context=use_sentence_ending_context,
++                context_annotations=request.tokens,
+             ),
+             operation="preprocess_segments",
+             stage="inference",
+diff --git a/pykokoro/short_sentence_handler.py b/pykokoro/short_sentence_handler.py
+index 68dd219..ad443c0 100644
+--- a/pykokoro/short_sentence_handler.py
++++ b/pykokoro/short_sentence_handler.py
+@@ -19,8 +19,8 @@ import logging
+ import math
+ import random
+ import time
+-from collections.abc import Callable
+-from dataclasses import dataclass, field
++from collections.abc import Callable, Sequence
++from dataclasses import dataclass, field, replace
+ from typing import TYPE_CHECKING, Any, Literal, cast
+
+ import numpy as np
+@@ -34,6 +34,7 @@ from .short_sentence_phrases import (
+ )
+
+ if TYPE_CHECKING:
++    from .synthesis_types import LinguisticToken
+     from .types import PhonemeSegment
+
+ logger = logging.getLogger(__name__)
+@@ -430,10 +431,11 @@ def is_segment_short(
+ def phonemize_short_sentence_phrase(
+     segment: PhonemeSegment,
+     phrase_template: str,
+-    context_phonemizer: Callable[[str, str], Any] | None = None,
++    context_phonemizer: Callable[..., Any] | None = None,
+     *,
+     phrase_language: str | None = None,
+     tokenize: Callable[[str], list[int]] | None = None,
++    context_annotations: Sequence[LinguisticToken] = (),
+ ) -> tuple[str, list[int], list[dict[str, object]]]:
+     """Phonemize a phrase containing the short segment text."""
+     phrase_text = phrase_template.replace("{segment}", segment.text)
+@@ -470,7 +472,18 @@ def phonemize_short_sentence_phrase(
+             return_ids=True,
+         )
+     else:
+-        result = context_phonemizer(phrase_text, lang)
++        phrase_annotations = tuple(
++            replace(
++                annotation,
++                start=annotation.start + segment_start,
++                end=annotation.end + segment_start,
++            )
++            for annotation in context_annotations
++        )
++        if phrase_annotations:
++            result = context_phonemizer(phrase_text, lang, phrase_annotations)
++        else:
++            result = context_phonemizer(phrase_text, lang)
+     logger.debug(
+         "short_sentence.context_g2p.finish elapsed_ms=%.3f",
+         (time.perf_counter() - started) * 1000.0,
+@@ -674,7 +687,8 @@ def apply_sentence_ending_context(
+     phonemes: str,
+     tokens: list[int],
+     tokenize: Callable[[str], list[int]],
+-    context_phonemizer: Callable[[str, str], Any] | None = None,
++    context_phonemizer: Callable[..., Any] | None = None,
++    context_annotations: Sequence[LinguisticToken] = (),
+ ) -> ShortSentenceApplication:
+     """Prepare an opt-in synthetic continuation with target-only timing metadata."""
+     phrase_template = "{segment} The next scene begins now."
+@@ -684,6 +698,7 @@ def apply_sentence_ending_context(
+             phrase_template,
+             context_phonemizer=context_phonemizer,
+             tokenize=tokenize,
++            context_annotations=context_annotations,
+         )
+         context_phonemes, context_tokens, timing_tokens = _coerce_phrase_result(phrase_result)
+     except (RuntimeError, TypeError, ValueError, KeyError) as exc:
+diff --git a/tests/test_audio_generator_performance.py b/tests/test_audio_generator_performance.py
+index 1a647d3..924e3be 100644
+--- a/tests/test_audio_generator_performance.py
++++ b/tests/test_audio_generator_performance.py
+@@ -6,7 +6,7 @@ from typing import Any
+ import numpy as np
+ import pytest
+
+-from pykokoro import AudioOutputPolicy
++from pykokoro import AudioOutputPolicy, LinguisticToken
+ from pykokoro.audio_generator import _SENTENCE_ENDING_CONTEXT_META_KEY, AudioGenerator
+ from pykokoro.short_sentence_handler import (
+     MAX_PHONEME_LENGTH,
+@@ -132,6 +132,38 @@ def test_sentence_ending_context_application_checks_capacity(monkeypatch) -> Non
+     assert capacity_fallback.metadata["fallback_reason"] == "context-token-capacity-exceeded"
+
+
++def test_sentence_ending_context_forwards_linguistic_tokens_to_context_g2p() -> None:
++    segment = PhonemeSegment(
++        id="ending:phoneme:0",
++        segment_id="ending",
++        phoneme_id=0,
++        text="gold.",
++        phonemes="body-phonemes",
++        tokens=[1, 2],
++        lang="en-us",
++    )
++    annotation = LinguisticToken(0, 4, text="gold", pos="NOUN", tag="NN")
++    captured: list[tuple[str, str, tuple[LinguisticToken, ...]]] = []
++
++    def context_phonemizer(text, language, annotations):
++        captured.append((text, language, tuple(annotations)))
++        return SimpleNamespace(phonemes="context-phonemes", ids=[3, 4], tokens=[])
++
++    application = apply_sentence_ending_context(
++        segment,
++        segment.phonemes,
++        segment.tokens,
++        lambda _phonemes: [1, 2],
++        context_phonemizer=context_phonemizer,
++        context_annotations=(annotation,),
++    )
++
++    assert captured == [("gold. The next scene begins now.", "en-us", (annotation,))]
++    assert application.phonemes == "context-phonemes"
++    assert application.metadata is not None
++    assert application.metadata["context_status"] == "ready"
++
++
+ def test_sentence_ending_context_capacity_fallback_keeps_body_inference(monkeypatch) -> None:
+     monkeypatch.setattr(
+         "pykokoro.short_sentence_handler.phonemize_short_sentence_phrase",
+diff --git a/tests/test_generation_config.py b/tests/test_generation_config.py
+index a8302ec..e3c1985 100644
+--- a/tests/test_generation_config.py
++++ b/tests/test_generation_config.py
+@@ -13,7 +13,7 @@ def test_generation_config_defaults_and_request_controls() -> None:
+     assert config.lang is None
+     assert config.random_seed is None
+     assert config.enable_short_sentence is None
+-    assert config.enable_sentence_ending_context is False
++    assert config.enable_sentence_ending_context is True
+
+     configured = GenerationConfig(
+         speed=1.5,
+diff --git a/tests/test_request_renderer.py b/tests/test_request_renderer.py
+index 648a10e..972cafb 100644
+--- a/tests/test_request_renderer.py
++++ b/tests/test_request_renderer.py
+@@ -14,7 +14,12 @@ from pykokoro.prepared_g2p import PreparedSynthesis
+ from pykokoro.request_renderer import OnnxRequestRenderer
+ from pykokoro.short_sentence_handler import ShortSentenceConfig
+ from pykokoro.synthesis_config import SynthesisConfig
+-from pykokoro.synthesis_types import SayAsSpan, SynthesisRequest, SynthesisSegment
++from pykokoro.synthesis_types import (
++    LinguisticToken,
++    SayAsSpan,
++    SynthesisRequest,
++    SynthesisSegment,
++)
+ from pykokoro.types import G2PAlignmentToken, PhonemeSegment, WordTiming
+ from pykokoro.voice_level import VoiceLevelConfig
+
+@@ -22,10 +27,18 @@ from pykokoro.voice_level import VoiceLevelConfig
+ class FakeG2PAdapter:
+     def __init__(self) -> None:
+         self.context_calls: list[tuple[str, str]] = []
++        self.context_annotations: tuple[object, ...] = ()
+         self.decoded: list[tuple[tuple[int, ...], str]] = []
+
+-    def phonemize_context(self, text: str, language: str, config: SynthesisConfig) -> object:
++    def phonemize_context(
++        self,
++        text: str,
++        language: str,
++        config: SynthesisConfig,
++        annotations: tuple[LinguisticToken, ...] = (),
++    ) -> object:
+         self.context_calls.append((text, language))
++        self.context_annotations = tuple(annotations)
+         return object()
+
+     def ids_to_phonemes(self, token_ids: list[int] | tuple[int, ...], target_model: str) -> str:
+@@ -44,6 +57,7 @@ class FakeBackend:
+         self.postprocess_transform = lambda audio: audio
+         self.preprocess_policy: AudioOutputPolicy | None = None
+         self.sentence_ending_context_enabled: bool | None = None
++        self.context_annotations: tuple[object, ...] = ()
+         self.generation_policy: AudioOutputPolicy | None = None
+
+     def resolve_voice_style(self, voice: str) -> str:
+@@ -54,6 +68,7 @@ class FakeBackend:
+         self.context_phonemizer = kwargs["context_phonemizer"]
+         self.preprocess_policy = kwargs["audio_output_policy"]
+         self.sentence_ending_context_enabled = kwargs["enable_sentence_ending_context"]
++        self.context_annotations = tuple(kwargs["context_annotations"])
+         return segments
+
+     def generate_raw_audio_segments(self, segments, voice_style, speed, **kwargs):
+@@ -105,18 +120,20 @@ def test_raw_policy_disables_akinvox_narration_context_selection() -> None:
+
+
+ @pytest.mark.parametrize(
+-    ("voice", "phonemes", "policy", "expected"),
++    ("voice", "phonemes", "policy", "enabled", "expected"),
+     [
+-        ("AV_brody", None, AudioOutputPolicy.PROCESSED, True),
+-        ("AV_ariala", None, AudioOutputPolicy.PROCESSED, False),
+-        ("AV_brody", "caller-phonemes", AudioOutputPolicy.PROCESSED, False),
+-        ("AV_brody", None, AudioOutputPolicy.RAW, False),
++        ("AV_brody", None, AudioOutputPolicy.PROCESSED, True, True),
++        ("AV_brody", None, AudioOutputPolicy.PROCESSED, False, False),
++        ("AV_ariala", None, AudioOutputPolicy.PROCESSED, True, False),
++        ("AV_brody", "caller-phonemes", AudioOutputPolicy.PROCESSED, True, False),
++        ("AV_brody", None, AudioOutputPolicy.RAW, True, False),
+     ],
+ )
+ def test_renderer_scopes_sentence_ending_context_selection(
+     voice: str,
+     phonemes: str | None,
+     policy: AudioOutputPolicy,
++    enabled: bool,
+     expected: bool,
+ ) -> None:
+     backend = FakeBackend()
+@@ -134,7 +151,7 @@ def test_renderer_scopes_sentence_ending_context_selection(
+         _config(),
+         voice=voice,
+         model_variant="akinvox-multispeaker-v1",
+-        generation=GenerationConfig(lang="en-us", enable_sentence_ending_context=True),
++        generation=GenerationConfig(lang="en-us", enable_sentence_ending_context=enabled),
+         audio_output_policy=policy,
+         return_trace=True,
+     )
+@@ -144,6 +161,41 @@ def test_renderer_scopes_sentence_ending_context_selection(
+     assert backend.sentence_ending_context_enabled is expected
+
+
++def test_renderer_keeps_linguistic_tokens_for_sentence_context_g2p() -> None:
++    token = LinguisticToken(0, 5, text="Hello", pos="INTJ", tag="UH")
++    request = SynthesisSegment(
++        "ending-annotations",
++        "Hello",
++        "en-us",
++        voice="AV_brody",
++        tokens=(token,),
++    )
++    prepared = PreparedSynthesis(
++        request_id=request.id,
++        text=request.text,
++        language=request.language,
++        voice="AV_brody",
++        phonemes="həlˈoʊ",
++        token_ids=(1, 2, 3),
++    )
++    adapter = FakeG2PAdapter()
++    backend = FakeBackend()
++    renderer = OnnxRequestRenderer(adapter, backend_factory=lambda _config: backend)
++    config = dataclasses.replace(
++        _config(),
++        voice="AV_brody",
++        model_variant="akinvox-multispeaker-v1",
++        return_trace=True,
++    )
++
++    renderer.render(prepared, request, config)
++
++    assert backend.sentence_ending_context_enabled is True
++    assert backend.context_annotations == (token,)
++    backend.context_phonemizer("Hello The next scene begins now.", "en-us", (token,))
++    assert adapter.context_annotations == (token,)
++
++
+ def _render_audio_with_policy(backend: FakeBackend, policy: AudioOutputPolicy):
+     request = SynthesisSegment("raw-waveform", "Hello", "en-us", voice="af_sarah")
+     prepared = PreparedSynthesis(
+diff --git a/tests/test_synthesis_config.py b/tests/test_synthesis_config.py
+index 34b3387..e6a4e11 100644
+--- a/tests/test_synthesis_config.py
++++ b/tests/test_synthesis_config.py
+@@ -175,20 +175,23 @@ def test_reference_only_model_requires_enrollment_and_keeps_english_default_stat
+     assert regular.voice == "af_heart"
+
+
+-def test_sentence_ending_context_selection_is_explicit_and_target_scoped() -> None:
+-    enabled = SynthesisConfig(
+-        generation=GenerationConfig(enable_sentence_ending_context=True),
++def test_sentence_ending_context_selection_is_automatic_and_target_scoped() -> None:
++    default = SynthesisConfig(
+         model_source="github",
+         model_variant="akinvox-multispeaker-v1",
+     )
+-    resolved = resolve_synthesis_config(enabled, language="en-us", voice="AV_brody")
++    resolved = resolve_synthesis_config(default, language="en-us", voice="AV_brody")
+
+     assert _uses_sentence_ending_context(resolved, language="en-us", voice=resolved.voice)
+     assert not _uses_sentence_ending_context(resolved, language="de-de", voice=resolved.voice)
+     assert not _uses_sentence_ending_context(resolved, language="en-us", voice="AV_ariala")
+
+     disabled = resolve_synthesis_config(
+-        SynthesisConfig(model_source="github", model_variant="akinvox-multispeaker-v1"),
++        SynthesisConfig(
++            generation=GenerationConfig(enable_sentence_ending_context=False),
++            model_source="github",
++            model_variant="akinvox-multispeaker-v1",
++        ),
+         language="en-us",
+         voice="AV_brody",
+     )
+@@ -196,7 +199,6 @@ def test_sentence_ending_context_selection_is_explicit_and_target_scoped() -> No
+
+     raw = resolve_synthesis_config(
+         SynthesisConfig(
+-            generation=GenerationConfig(enable_sentence_ending_context=True),
+             model_source="github",
+             model_variant="akinvox-multispeaker-v1",
+             audio_output_policy=AudioOutputPolicy.RAW,
+@@ -207,11 +209,7 @@ def test_sentence_ending_context_selection_is_explicit_and_target_scoped() -> No
+     assert not _uses_sentence_ending_context(raw, language="en-us", voice=raw.voice)
+
+     other_model = resolve_synthesis_config(
+-        SynthesisConfig(
+-            generation=GenerationConfig(enable_sentence_ending_context=True),
+-            model_source="github",
+-            model_variant="v1.0",
+-        ),
++        SynthesisConfig(model_source="github", model_variant="v1.0"),
+         language="en-us",
+         voice="AV_brody",
+     )
+diff --git a/tests/test_synthesis_identity.py b/tests/test_synthesis_identity.py
+index 4da4487..4bb34b9 100644
+--- a/tests/test_synthesis_identity.py
++++ b/tests/test_synthesis_identity.py
+@@ -38,7 +38,6 @@ def test_resolved_synthesis_identity_is_stable_and_output_sensitive() -> None:
+
+ def test_sentence_ending_context_identity_is_effective_and_voice_scoped() -> None:
+     config = SynthesisConfig(
+-        generation=GenerationConfig(enable_sentence_ending_context=True),
+         model_source="github",
+         model_variant="akinvox-multispeaker-v1",
+     )

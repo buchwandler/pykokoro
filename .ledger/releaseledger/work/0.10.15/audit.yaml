@@ -1,0 +1,128 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 1
+release_version: 0.10.15
+git_base_ref: v0.10.14
+git_base_sha: fe68fa6c6a737fb317bc8c93ab4d8712a1c15915
+git_head_ref: HEAD
+git_head_sha: 67dabfe04f230ec48e76a9ec29ee2a312768a0f5
+git_range: fe68fa6c6a737fb317bc8c93ab4d8712a1c15915..67dabfe04f230ec48e76a9ec29ee2a312768a0f5
+commit_count: 4
+rows:
+  - sha: 9169f55df86aed0c54f08aed6fadcfc1fab3566e
+    source_ref: git:9169f55df86aed0c54f08aed6fadcfc1fab3566e
+    short_sha: 9169f55
+    changed_paths:
+      - .ledger/conceptledger/.ledger-project.toml
+      - .ledger/conceptledger/config.toml
+      - .ledger/ledger.toml
+      - .ledger/planledger/.ledger-project.toml
+      - .ledger/planledger/config.toml
+      - benchmarks/sentence_ending_context_compare.py
+      - docs/advanced_features.md
+      - docs/api_reference.md
+      - docs/basic_usage.md
+      - docs/index.md
+      - docs/sentence_ending_context.md
+      - pykokoro/audio_generator.py
+      - pykokoro/generation_config.py
+      - pykokoro/onnx_backend.py
+      - pykokoro/request_renderer.py
+      - pykokoro/short_sentence_handler.py
+      - pykokoro/synthesis_config.py
+      - pykokoro/synthesis_identity.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_generation_config.py
+      - tests/test_request_renderer.py
+      - tests/test_synthesis_config.py
+      - tests/test_synthesis_identity.py
+      - tests/typecheck/public_api.py
+    stats:
+      files_changed: 24
+      insertions: 1087
+      deletions: 21
+    inspected: false
+    inspected_paths: []
+    observed_behavior: ""
+    public_impact: unknown
+    decision: needs_review
+    stale: false
+    evidence_subject: "feat: add sentence ending contenxt for english av_brody voice"
+  - sha: 6d15c2fd087bd866635253883da8962b390698ae
+    source_ref: git:6d15c2fd087bd866635253883da8962b390698ae
+    short_sha: 6d15c2f
+    changed_paths:
+      - .ledger/ledger.toml
+      - .ledger/verdictledger/.ledger-project.toml
+      - .ledger/verdictledger/config.toml
+      - docs/advanced_features.md
+      - docs/api_reference.md
+      - docs/basic_usage.md
+      - docs/sentence_ending_context.md
+      - pykokoro/audio_generator.py
+      - pykokoro/generation_config.py
+      - pykokoro/onnx_backend.py
+      - pykokoro/prepared_g2p.py
+      - pykokoro/request_renderer.py
+      - pykokoro/short_sentence_handler.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_generation_config.py
+      - tests/test_request_renderer.py
+      - tests/test_synthesis_config.py
+      - tests/test_synthesis_identity.py
+    stats:
+      files_changed: 18
+      insertions: 237
+      deletions: 77
+    inspected: false
+    inspected_paths: []
+    observed_behavior: ""
+    public_impact: unknown
+    decision: needs_review
+    stale: false
+    evidence_subject: "feat: activate sentence ending context for av_body"
+  - sha: e548bc67f8ea7f57c352d815618c647948b9bcb0
+    source_ref: git:e548bc67f8ea7f57c352d815618c647948b9bcb0
+    short_sha: e548bc6
+    changed_paths:
+      - docs/advanced_features.md
+      - docs/api_reference.md
+      - docs/basic_usage.md
+      - docs/index.md
+      - docs/sentence_ending_context.md
+      - pykokoro/synthesis_config.py
+      - tests/test_request_renderer.py
+      - tests/test_synthesis_config.py
+    stats:
+      files_changed: 8
+      insertions: 48
+      deletions: 32
+    inspected: false
+    inspected_paths: []
+    observed_behavior: ""
+    public_impact: unknown
+    decision: needs_review
+    stale: false
+    evidence_subject: "feat: add more broken voices into the list"
+  - sha: 67dabfe04f230ec48e76a9ec29ee2a312768a0f5
+    source_ref: git:67dabfe04f230ec48e76a9ec29ee2a312768a0f5
+    short_sha: 67dabfe
+    changed_paths:
+      - docs/sentence_ending_context.md
+      - pykokoro/short_sentence_handler.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_short_sentence_handler.py
+      - tests/test_synthesis_identity.py
+    stats:
+      files_changed: 5
+      insertions: 441
+      deletions: 9
+    inspected: false
+    inspected_paths: []
+    observed_behavior: ""
+    public_impact: unknown
+    decision: needs_review
+    stale: false
+    evidence_subject: "feat: fix short sentence handle for word inding"

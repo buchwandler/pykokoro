@@ -1,0 +1,219 @@
+ docs/advanced_features.md       |  5 +++--
+ docs/api_reference.md           |  5 +++--
+ docs/basic_usage.md             |  3 ++-
+ docs/index.md                   |  2 +-
+ docs/sentence_ending_context.md | 26 +++++++++++++-------------
+ pykokoro/synthesis_config.py    |  7 ++++++-
+ tests/test_request_renderer.py  |  6 +++++-
+ tests/test_synthesis_config.py  | 26 +++++++++++++++-----------
+ 8 files changed, 48 insertions(+), 32 deletions(-)
+
+diff --git a/docs/advanced_features.md b/docs/advanced_features.md
+index b801482..6dd205e 100644
+--- a/docs/advanced_features.md
++++ b/docs/advanced_features.md
+@@ -167,10 +167,11 @@ internally, but the result text and word timings remain aligned to the original
+ The `RenderedSegment.short_sentence_mode` field reports the mode used without exposing
+ the context.
+
+-## Sentence-final context for AV_brody
++## Sentence-final context for selected English AKinVox voices
+
+ This experimental feature is separate from short-sentence handling. It is automatically
+-enabled for eligible English AKinVox `AV_brody` requests and can be disabled through
++enabled for eligible English AKinVox voices `AV_ariala`, `AV_brody`, `AV_david`,
++`AV_elliott`, and `AV_ralph`, and can be disabled through
+ `GenerationConfig(enable_sentence_ending_context=False)`. See
+ [sentence-ending context](sentence_ending_context.md) for limitations, fallback
+ diagnostics, and downstream behavior.
+diff --git a/docs/api_reference.md b/docs/api_reference.md
+index 5f90058..6ea1ead 100644
+--- a/docs/api_reference.md
++++ b/docs/api_reference.md
+@@ -238,8 +238,9 @@ to apply its own default; an explicit integer requests that seed where supported
+ Short-sentence handling is disabled unless explicitly enabled with `ShortSentenceConfig`
+ or `GenerationConfig.enable_short_sentence`.
+
+-Sentence-ending context for English AKinVox `AV_brody` is a separate experimental
+-feature, enabled by default for eligible requests and disabled with
++Sentence-ending context for selected English AKinVox voices `AV_ariala`, `AV_brody`,
++`AV_david`, `AV_elliott`, and `AV_ralph` is a separate experimental feature, enabled by
++default for eligible requests and disabled with
+ `GenerationConfig(enable_sentence_ending_context=False)`. See
+ [sentence-ending context](sentence_ending_context.md) for scope, diagnostics, fallback
+ behavior, and limitations.
+diff --git a/docs/basic_usage.md b/docs/basic_usage.md
+index ea71511..22f0a56 100644
+--- a/docs/basic_usage.md
++++ b/docs/basic_usage.md
+@@ -132,7 +132,8 @@ waveform; it is not a composition API.
+ - `GenerationConfig.enable_short_sentence` or `SynthesisConfig.short_sentence_config`
+   explicitly enables short-sentence processing; leaving both unset keeps it off.
+ - `GenerationConfig.enable_sentence_ending_context` defaults to enabled for eligible
+-  English AKinVox `AV_brody` requests. Pass `False` to opt out; see
++  English AKinVox voices `AV_ariala`, `AV_brody`, `AV_david`, `AV_elliott`, and
++  `AV_ralph`. Pass `False` to opt out; see
+   [sentence-ending context](sentence_ending_context.md) for limitations.
+ - `RenderedSegment.synthesis_identity` and `voice_level_applications` expose cache
+   identity and calibration outcomes.
+diff --git a/docs/index.md b/docs/index.md
+index 9e2fa9f..f738c03 100644
+--- a/docs/index.md
++++ b/docs/index.md
+@@ -43,7 +43,7 @@ changelog
+ - [Language codes and acoustic-profile discovery](languages.md)
+ - [Frontends, installed lexicons, cache location, and asset progress](installation.md)
+ - [Short-sentence configuration and modes](short_sentence_quality.md)
+-- [Experimental sentence-ending context for English AKinVox `AV_brody`](sentence_ending_context.md)
++- [Experimental sentence-ending context for AV_ariala, AV_brody, AV_david, AV_elliott, and AV_ralph](sentence_ending_context.md)
+
+ PyKokoro does not parse SSMD or YAML, create UtterPlans or AudioJobs, compose separate
+ caller requests, insert cross-request silence, or apply document-level effects. The
+diff --git a/docs/sentence_ending_context.md b/docs/sentence_ending_context.md
+index 18fb459..b86a05d 100644
+--- a/docs/sentence_ending_context.md
++++ b/docs/sentence_ending_context.md
+@@ -1,20 +1,20 @@
+-# Sentence-ending context for AV_brody
++# Sentence-ending context for selected English AKinVox voices
+
+ ## Status and scope
+
+-Sentence-ending context is automatically enabled for eligible English AKinVox `AV_brody`
+-requests. Set `GenerationConfig(enable_sentence_ending_context=False)` to explicitly
+-disable it in PyKokoro. The user listened to one locally generated contextual sample and
+-reported that it worked. This is useful evidence for the reported sentence, but it does
+-not establish a safe crop for every sentence, punctuation mark, or seed. The local
+-comparison did not establish general perceptual benefit or a reliably safe crop, and a
+-previous experimental cut contained audible continuation. Fallback diagnostics remain
+-important.
++Sentence-ending context is automatically enabled for eligible English AKinVox requests
++for `AV_ariala`, `AV_brody`, `AV_david`, `AV_elliott`, and `AV_ralph`. Set
++`GenerationConfig(enable_sentence_ending_context=False)` to explicitly disable it in
++PyKokoro. The user listened to one locally generated contextual sample and reported that
++it worked. This is useful evidence for the reported sentence, but it does not establish
++a safe crop for every sentence, punctuation mark, or seed. The local comparison did not
++establish general perceptual benefit or a reliably safe crop, and a previous
++experimental cut contained audible continuation. Fallback diagnostics remain important.
+
+ The setting can affect only English requests whose effective model identity is GitHub
+-`akinvox-multispeaker-v1` with voice `AV_brody`. Other voices, languages, models, and
+-`AudioOutputPolicy.RAW` requests keep their existing behavior. `False` explicitly
+-disables the treatment.
++`akinvox-multispeaker-v1` with one of `AV_ariala`, `AV_brody`, `AV_david`, `AV_elliott`,
++or `AV_ralph`. Other voices, languages, models, and `AudioOutputPolicy.RAW` requests
++keep their existing behavior. `False` explicitly disables the treatment.
+
+ ```python
+ config = SynthesisConfig(
+@@ -77,7 +77,7 @@ requests do not share an artifact identity.
+ The inspected VoiceRender checkout is `/home/nahrstaedt/src/wandler/voicerender` at
+ revision `8014abdb5223ec1a2f4ce7c76242c9c9aaace482`. Its Kokoro adapter constructs
+ `GenerationConfig` without this option, so the PyKokoro default automatically applies
+-for eligible AV_brody requests. VoiceRender does not expose a caller-level opt-out or
++for any eligible voice request. VoiceRender does not expose a caller-level opt-out or
+ forward the setting yet; that may be added downstream if users need it.
+
+ The inspected Readio checkout is `/home/nahrstaedt/src/wandler/readio` at revision
+diff --git a/pykokoro/synthesis_config.py b/pykokoro/synthesis_config.py
+index da3fb5b..be875c3 100644
+--- a/pykokoro/synthesis_config.py
++++ b/pykokoro/synthesis_config.py
+@@ -48,6 +48,11 @@ def _requires_raw_sample_identity(policy: AudioOutputPolicy) -> bool:
+     return policy is AudioOutputPolicy.RAW
+
+
++_SENTENCE_ENDING_CONTEXT_VOICES = frozenset(
++    {"AV_ariala", "AV_brody", "AV_david", "AV_elliott", "AV_ralph"}
++)
++
++
+ def _uses_sentence_ending_context(
+     config: SynthesisConfig,
+     *,
+@@ -62,7 +67,7 @@ def _uses_sentence_ending_context(
+         and config.model_variant == "akinvox-multispeaker-v1"
+         and language_code == "en"
+         and isinstance(voice, str)
+-        and voice == "AV_brody"
++        and voice in _SENTENCE_ENDING_CONTEXT_VOICES
+     )
+
+
+diff --git a/tests/test_request_renderer.py b/tests/test_request_renderer.py
+index 972cafb..dcbaf43 100644
+--- a/tests/test_request_renderer.py
++++ b/tests/test_request_renderer.py
+@@ -124,7 +124,11 @@ def test_raw_policy_disables_akinvox_narration_context_selection() -> None:
+     [
+         ("AV_brody", None, AudioOutputPolicy.PROCESSED, True, True),
+         ("AV_brody", None, AudioOutputPolicy.PROCESSED, False, False),
+-        ("AV_ariala", None, AudioOutputPolicy.PROCESSED, True, False),
++        ("AV_ariala", None, AudioOutputPolicy.PROCESSED, True, True),
++        ("AV_david", None, AudioOutputPolicy.PROCESSED, True, True),
++        ("AV_elliott", None, AudioOutputPolicy.PROCESSED, True, True),
++        ("AV_ralph", None, AudioOutputPolicy.PROCESSED, True, True),
++        ("AV_cori", None, AudioOutputPolicy.PROCESSED, True, False),
+         ("AV_brody", "caller-phonemes", AudioOutputPolicy.PROCESSED, True, False),
+         ("AV_brody", None, AudioOutputPolicy.RAW, True, False),
+     ],
+diff --git a/tests/test_synthesis_config.py b/tests/test_synthesis_config.py
+index e6a4e11..b583807 100644
+--- a/tests/test_synthesis_config.py
++++ b/tests/test_synthesis_config.py
+@@ -175,16 +175,20 @@ def test_reference_only_model_requires_enrollment_and_keeps_english_default_stat
+     assert regular.voice == "af_heart"
+
+
+-def test_sentence_ending_context_selection_is_automatic_and_target_scoped() -> None:
++@pytest.mark.parametrize(
++    "voice",
++    ("AV_ariala", "AV_brody", "AV_david", "AV_elliott", "AV_ralph"),
++)
++def test_sentence_ending_context_selection_is_automatic_and_target_scoped(voice: str) -> None:
+     default = SynthesisConfig(
+         model_source="github",
+         model_variant="akinvox-multispeaker-v1",
+     )
+-    resolved = resolve_synthesis_config(default, language="en-us", voice="AV_brody")
++    resolved = resolve_synthesis_config(default, language="en-us", voice=voice)
+
+-    assert _uses_sentence_ending_context(resolved, language="en-us", voice=resolved.voice)
+-    assert not _uses_sentence_ending_context(resolved, language="de-de", voice=resolved.voice)
+-    assert not _uses_sentence_ending_context(resolved, language="en-us", voice="AV_ariala")
++    assert _uses_sentence_ending_context(resolved, language="en-us", voice=voice)
++    assert not _uses_sentence_ending_context(resolved, language="de-de", voice=voice)
++    assert not _uses_sentence_ending_context(resolved, language="en-us", voice="AV_cori")
+
+     disabled = resolve_synthesis_config(
+         SynthesisConfig(
+@@ -193,9 +197,9 @@ def test_sentence_ending_context_selection_is_automatic_and_target_scoped() -> N
+             model_variant="akinvox-multispeaker-v1",
+         ),
+         language="en-us",
+-        voice="AV_brody",
++        voice=voice,
+     )
+-    assert not _uses_sentence_ending_context(disabled, language="en-us", voice=disabled.voice)
++    assert not _uses_sentence_ending_context(disabled, language="en-us", voice=voice)
+
+     raw = resolve_synthesis_config(
+         SynthesisConfig(
+@@ -204,13 +208,13 @@ def test_sentence_ending_context_selection_is_automatic_and_target_scoped() -> N
+             audio_output_policy=AudioOutputPolicy.RAW,
+         ),
+         language="en-us",
+-        voice="AV_brody",
++        voice=voice,
+     )
+-    assert not _uses_sentence_ending_context(raw, language="en-us", voice=raw.voice)
++    assert not _uses_sentence_ending_context(raw, language="en-us", voice=voice)
+
+     other_model = resolve_synthesis_config(
+         SynthesisConfig(model_source="github", model_variant="v1.0"),
+         language="en-us",
+-        voice="AV_brody",
++        voice=voice,
+     )
+-    assert not _uses_sentence_ending_context(other_model, language="en-us", voice=other_model.voice)
++    assert not _uses_sentence_ending_context(other_model, language="en-us", voice=voice)
