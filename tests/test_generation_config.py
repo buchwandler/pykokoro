@@ -13,7 +13,7 @@ def test_generation_config_defaults_and_request_controls() -> None:
     assert config.lang is None
     assert config.random_seed is None
     assert config.enable_short_sentence is None
-    assert config.enable_sentence_ending_context is False
+    assert config.enable_sentence_ending_context is True
 
     configured = GenerationConfig(
         speed=1.5,

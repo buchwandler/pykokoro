@@ -6,7 +6,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from pykokoro import AudioOutputPolicy
+from pykokoro import AudioOutputPolicy, LinguisticToken
 from pykokoro.audio_generator import _SENTENCE_ENDING_CONTEXT_META_KEY, AudioGenerator
 from pykokoro.short_sentence_handler import (
     MAX_PHONEME_LENGTH,
@@ -130,6 +130,38 @@ def test_sentence_ending_context_application_checks_capacity(monkeypatch) -> Non
     assert capacity_fallback.metadata is not None
     assert capacity_fallback.metadata["context_status"] == "body-only"
     assert capacity_fallback.metadata["fallback_reason"] == "context-token-capacity-exceeded"
+
+
+def test_sentence_ending_context_forwards_linguistic_tokens_to_context_g2p() -> None:
+    segment = PhonemeSegment(
+        id="ending:phoneme:0",
+        segment_id="ending",
+        phoneme_id=0,
+        text="gold.",
+        phonemes="body-phonemes",
+        tokens=[1, 2],
+        lang="en-us",
+    )
+    annotation = LinguisticToken(0, 4, text="gold", pos="NOUN", tag="NN")
+    captured: list[tuple[str, str, tuple[LinguisticToken, ...]]] = []
+
+    def context_phonemizer(text, language, annotations):
+        captured.append((text, language, tuple(annotations)))
+        return SimpleNamespace(phonemes="context-phonemes", ids=[3, 4], tokens=[])
+
+    application = apply_sentence_ending_context(
+        segment,
+        segment.phonemes,
+        segment.tokens,
+        lambda _phonemes: [1, 2],
+        context_phonemizer=context_phonemizer,
+        context_annotations=(annotation,),
+    )
+
+    assert captured == [("gold. The next scene begins now.", "en-us", (annotation,))]
+    assert application.phonemes == "context-phonemes"
+    assert application.metadata is not None
+    assert application.metadata["context_status"] == "ready"
 
 
 def test_sentence_ending_context_capacity_fallback_keeps_body_inference(monkeypatch) -> None:

@@ -175,20 +175,23 @@ def test_reference_only_model_requires_enrollment_and_keeps_english_default_stat
     assert regular.voice == "af_heart"
 
 
-def test_sentence_ending_context_selection_is_explicit_and_target_scoped() -> None:
-    enabled = SynthesisConfig(
-        generation=GenerationConfig(enable_sentence_ending_context=True),
+def test_sentence_ending_context_selection_is_automatic_and_target_scoped() -> None:
+    default = SynthesisConfig(
         model_source="github",
         model_variant="akinvox-multispeaker-v1",
     )
-    resolved = resolve_synthesis_config(enabled, language="en-us", voice="AV_brody")
+    resolved = resolve_synthesis_config(default, language="en-us", voice="AV_brody")
 
     assert _uses_sentence_ending_context(resolved, language="en-us", voice=resolved.voice)
     assert not _uses_sentence_ending_context(resolved, language="de-de", voice=resolved.voice)
     assert not _uses_sentence_ending_context(resolved, language="en-us", voice="AV_ariala")
 
     disabled = resolve_synthesis_config(
-        SynthesisConfig(model_source="github", model_variant="akinvox-multispeaker-v1"),
+        SynthesisConfig(
+            generation=GenerationConfig(enable_sentence_ending_context=False),
+            model_source="github",
+            model_variant="akinvox-multispeaker-v1",
+        ),
         language="en-us",
         voice="AV_brody",
     )
@@ -196,7 +199,6 @@ def test_sentence_ending_context_selection_is_explicit_and_target_scoped() -> No
 
     raw = resolve_synthesis_config(
         SynthesisConfig(
-            generation=GenerationConfig(enable_sentence_ending_context=True),
             model_source="github",
             model_variant="akinvox-multispeaker-v1",
             audio_output_policy=AudioOutputPolicy.RAW,
@@ -207,11 +209,7 @@ def test_sentence_ending_context_selection_is_explicit_and_target_scoped() -> No
     assert not _uses_sentence_ending_context(raw, language="en-us", voice=raw.voice)
 
     other_model = resolve_synthesis_config(
-        SynthesisConfig(
-            generation=GenerationConfig(enable_sentence_ending_context=True),
-            model_source="github",
-            model_variant="v1.0",
-        ),
+        SynthesisConfig(model_source="github", model_variant="v1.0"),
         language="en-us",
         voice="AV_brody",
     )

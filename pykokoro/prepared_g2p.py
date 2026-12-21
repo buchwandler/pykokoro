@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -136,7 +136,13 @@ class PreparedG2PAdapter:
             diagnostics=warnings,
         )
 
-    def phonemize_context(self, text: str, language: str, config: SynthesisConfig) -> Any:
+    def phonemize_context(
+        self,
+        text: str,
+        language: str,
+        config: SynthesisConfig,
+        annotations: Sequence[LinguisticToken] = (),
+    ) -> Any:
         """Use the cached prepared-text frontend for engine-generated short-sentence context."""
         g2p_module = self._load()
         target_model, profile = self._model_target(config)
@@ -150,11 +156,15 @@ class PreparedG2PAdapter:
             if routing is None or routing.mode == "off"
             else {"mode": routing.mode, "languages": routing.languages}
         )
+        projection = project_frontend_text(text, ())
+        prepared_annotations = tuple(
+            self._to_annotation(annotation, projection) for annotation in annotations
+        )
         return g2p_module.phonemize_prepared(
             text,
             language=language,
             overrides=None,
-            annotations=None,
+            annotations=prepared_annotations or None,
             return_ids=True,
             return_phonemes=True,
             alignment="span",

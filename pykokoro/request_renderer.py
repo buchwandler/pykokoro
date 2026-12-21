@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -26,6 +26,7 @@ from .model_profiles import get_model_profile
 if TYPE_CHECKING:
     from .prepared_g2p import PreparedSynthesis
     from .reference_audio import PreparedReferenceAudio
+    from .synthesis_types import LinguisticToken
 from .reference_voice import ReferenceVoice
 from .synthesis_config import (
     AudioOutputPolicy,
@@ -74,8 +75,13 @@ def _call_backend_operation(
 
 
 class _RequestG2PAdapter(Protocol):
-    def phonemize_context(self, text: str, language: str, config: SynthesisConfig) -> Any: ...
-
+    def phonemize_context(
+        self,
+        text: str,
+        language: str,
+        config: SynthesisConfig,
+        annotations: Sequence[LinguisticToken] = (),
+    ) -> Any: ...
     def phonemize(
         self, segment: SynthesisSegment, config: SynthesisConfig
     ) -> PreparedSynthesis: ...
@@ -139,10 +145,7 @@ class OnnxRequestRenderer:
             resolved, language=request.language, voice=resolved.voice
         )
         if use_sentence_ending_context and (
-            request.phonemes is not None
-            or request.pronunciation_overrides
-            or request.tokens
-            or request.say_as
+            request.phonemes is not None or request.pronunciation_overrides or request.say_as
         ):
             message = (
                 "Sentence-ending context skipped because the request contains explicit "
@@ -234,8 +237,14 @@ class OnnxRequestRenderer:
                     details={"operation": "resolve_voice_style", "request_id": request.id},
                 ) from exc
 
-        def context_phonemizer(text: str, language: str) -> Any:
-            return self._g2p_adapter.phonemize_context(text, language, resolved)
+        def context_phonemizer(
+            text: str,
+            language: str,
+            annotations: Sequence[LinguisticToken] = (),
+        ) -> Any:
+            return self._g2p_adapter.phonemize_context(
+                text, language, resolved, annotations=annotations
+            )
 
         phoneme_segments = _call_backend_operation(
             lambda: backend.preprocess_segments(
@@ -245,6 +254,7 @@ class OnnxRequestRenderer:
                 context_phonemizer=context_phonemizer,
                 audio_output_policy=resolved.audio_output_policy,
                 enable_sentence_ending_context=use_sentence_ending_context,
+                context_annotations=request.tokens,
             ),
             operation="preprocess_segments",
             stage="inference",

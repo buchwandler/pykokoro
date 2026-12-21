@@ -2,11 +2,14 @@
 
 ## Status and scope
 
-Sentence-ending context is an experimental, explicit opt-in. It is disabled by default
-with `GenerationConfig.enable_sentence_ending_context=False`. The local comparison did
-not establish perceptual benefit or a reliably safe crop, and a user-reported
-experimental cut contained audible continuation. Do not enable this setting as an
-application default without new listening evidence.
+Sentence-ending context is automatically enabled for eligible English AKinVox `AV_brody`
+requests. Set `GenerationConfig(enable_sentence_ending_context=False)` to explicitly
+disable it in PyKokoro. The user listened to one locally generated contextual sample and
+reported that it worked. This is useful evidence for the reported sentence, but it does
+not establish a safe crop for every sentence, punctuation mark, or seed. The local
+comparison did not establish general perceptual benefit or a reliably safe crop, and a
+previous experimental cut contained audible continuation. Fallback diagnostics remain
+important.
 
 The setting can affect only English requests whose effective model identity is GitHub
 `akinvox-multispeaker-v1` with voice `AV_brody`. Other voices, languages, models, and
@@ -18,19 +21,18 @@ config = SynthesisConfig(
     voice="AV_brody",
     model_source="github",
     model_variant="akinvox-multispeaker-v1",
-    generation=GenerationConfig(
-        lang="en-us",
-        enable_sentence_ending_context=True,
-    ),
+    generation=GenerationConfig(lang="en-us"),
 )
+
+# Opt out for this request/configuration if needed.
+disabled_generation = GenerationConfig(enable_sentence_ending_context=False)
 ```
 
-Requests containing caller-supplied phonemes, pronunciation overrides, source linguistic
-tokens, Requests containing caller-supplied phonemes, pronunciation overrides, source
-linguistic tokens, or `say_as` spans are not expanded by this feature. PyKokoro emits a
-warning, and separately configured short-sentence processing remains available. When
-enabled for an eligible request, sentence-ending context takes precedence over that
-handler to avoid double context.
+Caller-supplied whole-request phonemes, pronunciation overrides, and `say_as` spans are
+not expanded by this feature. PyKokoro emits a warning and leaves their body-only path
+unchanged. Source linguistic tokens are kept and passed through to contextual G2P. When
+context is eligible, it takes precedence over separately configured short-sentence
+processing to avoid double context.
 
 ## Rendering and fallback
 
@@ -54,7 +56,8 @@ is excluded so raw sample identity is unchanged.
 
 Context can change target prosody and costs an extra inference. Model timings are
 estimates, not proof that a final consonant survived or that continuation is inaudible.
-Explicit opt-in does not replace listening tests.
+Automatic activation does not replace listening tests; fallback diagnostics remain
+important.
 
 ## Diagnostics and identity
 
@@ -72,15 +75,16 @@ requests do not share an artifact identity.
 ## Downstream compatibility
 
 The inspected VoiceRender checkout is `/home/nahrstaedt/src/wandler/voicerender` at
-revision `8014abdb5223ec1a2f4ce7c76242c9c9aaace482`. Its Kokoro adapter exposes
-`short_sentence`, but does not advertise or map `enable_sentence_ending_context` into
-`GenerationConfig`. Its canonical identity includes engine options, but that alone does
-not implement the option. A downstream follow-up must add validation, mapping, identity
-coverage, diagnostics propagation, and target-only output tests before VoiceRender users
-can enable this feature.
+revision `8014abdb5223ec1a2f4ce7c76242c9c9aaace482`. Its Kokoro adapter constructs
+`GenerationConfig` without this option, so the PyKokoro default automatically applies
+for eligible AV_brody requests. VoiceRender does not expose a caller-level opt-out or
+forward the setting yet; that may be added downstream if users need it.
 
 The inspected Readio checkout is `/home/nahrstaedt/src/wandler/readio` at revision
 `3231730843cb2bfb94b127bd84598043ca22e4a6`. Readio forwards generic
-`SpeakRequest.engine_options` through RenderProfile creation or updates, but does not
-define this PyKokoro-specific setting. It therefore cannot enable the behavior until
-VoiceRender supports and validates it. No downstream files were changed.
+`SpeakRequest.engine_options` but does not map this PyKokoro-specific setting. Its
+one-shot workflow supplies source linguistic tokens, which PyKokoro now preserves and
+passes to contextual G2P instead of treating them as a reason to skip context. A local
+`readio speak` smoke test with this AV_brody request succeeded at 24 kHz and 105600
+frames without the previous skip warning. The current adapter still does not provide an
+explicit opt-out mapping. No downstream files were changed.

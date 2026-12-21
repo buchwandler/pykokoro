@@ -27,3 +27,10 @@ storage = "cache"
 [ledgers.planledger.mounts.data]
 storage = "external"
 root = "../ledger"
+
+[ledgers.verdictledger.mounts.data]
+storage = "external"
+root = "../ledger"
+
+[ledgers.verdictledger.mounts.cache]
+storage = "cache"

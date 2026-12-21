@@ -239,7 +239,8 @@ Short-sentence handling is disabled unless explicitly enabled with `ShortSentenc
 or `GenerationConfig.enable_short_sentence`.
 
 Sentence-ending context for English AKinVox `AV_brody` is a separate experimental
-feature, disabled by default with `GenerationConfig.enable_sentence_ending_context`. See
+feature, enabled by default for eligible requests and disabled with
+`GenerationConfig(enable_sentence_ending_context=False)`. See
 [sentence-ending context](sentence_ending_context.md) for scope, diagnostics, fallback
 behavior, and limitations.
 

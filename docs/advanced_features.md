@@ -169,10 +169,11 @@ the context.
 
 ## Sentence-final context for AV_brody
 
-This experimental feature is separate from short-sentence handling. It is an explicit
-opt-in, disabled by default, and currently scoped to English AKinVox `AV_brody`. See
-[sentence-ending context](sentence_ending_context.md) for its evidence gate, RAW
-behavior, fallback diagnostics, limitations, and downstream compatibility.
+This experimental feature is separate from short-sentence handling. It is automatically
+enabled for eligible English AKinVox `AV_brody` requests and can be disabled through
+`GenerationConfig(enable_sentence_ending_context=False)`. See
+[sentence-ending context](sentence_ending_context.md) for limitations, fallback
+diagnostics, and downstream behavior.
 
 ## Short-sentence modes
 

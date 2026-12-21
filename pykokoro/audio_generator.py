@@ -8,7 +8,7 @@ import logging
 import random
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
@@ -44,6 +44,7 @@ from .voice_manager import normalize_voice_style
 
 if TYPE_CHECKING:
     from .short_sentence_handler import ShortSentenceConfig
+    from .synthesis_types import LinguisticToken
     from .types import Trace
 
 logger = logging.getLogger(__name__)
@@ -677,9 +678,10 @@ class AudioGenerator:
         segments: list[PhonemeSegment],
         enable_short_sentence_override: bool | None,
         random_seed: int | None = None,
-        context_phonemizer: Callable[[str, str], Any] | None = None,
+        context_phonemizer: Callable[..., Any] | None = None,
         audio_output_policy: AudioOutputPolicy = AudioOutputPolicy.PROCESSED,
         enable_sentence_ending_context: bool = False,
+        context_annotations: Sequence[LinguisticToken] = (),
     ) -> list[PhonemeSegment]:
         from .short_sentence_handler import is_segment_empty, is_segment_short
 
@@ -730,6 +732,21 @@ class AudioGenerator:
                     tokens,
                     self._tokenizer.tokenize,
                     context_phonemizer=context_phonemizer,
+                    context_annotations=tuple(
+                        dataclasses.replace(
+                            annotation,
+                            start=annotation.start - (segment.char_start or 0),
+                            end=annotation.end - (segment.char_start or 0),
+                        )
+                        for annotation in context_annotations
+                        if annotation.start >= (segment.char_start or 0)
+                        and annotation.end
+                        <= (
+                            segment.char_end
+                            if segment.char_end is not None
+                            else (segment.char_start or 0) + len(segment.text)
+                        )
+                    ),
                 )
                 phonemes = sentence_context.phonemes
                 tokens = sentence_context.tokens

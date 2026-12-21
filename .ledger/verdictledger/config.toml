@@ -1,0 +1,6 @@
+# Project-local verdictledger configuration.
+config_version = 1
+
+[ledger]
+code = "vl"
+name = "verdictledger"

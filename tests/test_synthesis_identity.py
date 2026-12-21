@@ -38,7 +38,6 @@ def test_resolved_synthesis_identity_is_stable_and_output_sensitive() -> None:
 
 def test_sentence_ending_context_identity_is_effective_and_voice_scoped() -> None:
     config = SynthesisConfig(
-        generation=GenerationConfig(enable_sentence_ending_context=True),
         model_source="github",
         model_variant="akinvox-multispeaker-v1",
     )

@@ -19,8 +19,8 @@ import logging
 import math
 import random
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
@@ -34,6 +34,7 @@ from .short_sentence_phrases import (
 )
 
 if TYPE_CHECKING:
+    from .synthesis_types import LinguisticToken
     from .types import PhonemeSegment
 
 logger = logging.getLogger(__name__)
@@ -430,10 +431,11 @@ def is_segment_short(
 def phonemize_short_sentence_phrase(
     segment: PhonemeSegment,
     phrase_template: str,
-    context_phonemizer: Callable[[str, str], Any] | None = None,
+    context_phonemizer: Callable[..., Any] | None = None,
     *,
     phrase_language: str | None = None,
     tokenize: Callable[[str], list[int]] | None = None,
+    context_annotations: Sequence[LinguisticToken] = (),
 ) -> tuple[str, list[int], list[dict[str, object]]]:
     """Phonemize a phrase containing the short segment text."""
     phrase_text = phrase_template.replace("{segment}", segment.text)
@@ -470,7 +472,18 @@ def phonemize_short_sentence_phrase(
             return_ids=True,
         )
     else:
-        result = context_phonemizer(phrase_text, lang)
+        phrase_annotations = tuple(
+            replace(
+                annotation,
+                start=annotation.start + segment_start,
+                end=annotation.end + segment_start,
+            )
+            for annotation in context_annotations
+        )
+        if phrase_annotations:
+            result = context_phonemizer(phrase_text, lang, phrase_annotations)
+        else:
+            result = context_phonemizer(phrase_text, lang)
     logger.debug(
         "short_sentence.context_g2p.finish elapsed_ms=%.3f",
         (time.perf_counter() - started) * 1000.0,
@@ -674,7 +687,8 @@ def apply_sentence_ending_context(
     phonemes: str,
     tokens: list[int],
     tokenize: Callable[[str], list[int]],
-    context_phonemizer: Callable[[str, str], Any] | None = None,
+    context_phonemizer: Callable[..., Any] | None = None,
+    context_annotations: Sequence[LinguisticToken] = (),
 ) -> ShortSentenceApplication:
     """Prepare an opt-in synthetic continuation with target-only timing metadata."""
     phrase_template = "{segment} The next scene begins now."
@@ -684,6 +698,7 @@ def apply_sentence_ending_context(
             phrase_template,
             context_phonemizer=context_phonemizer,
             tokenize=tokenize,
+            context_annotations=context_annotations,
         )
         context_phonemes, context_tokens, timing_tokens = _coerce_phrase_result(phrase_result)
     except (RuntimeError, TypeError, ValueError, KeyError) as exc:

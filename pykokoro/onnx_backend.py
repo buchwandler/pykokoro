@@ -593,9 +593,10 @@ class Kokoro:
         segments: list[PhonemeSegment],
         enable_short_sentence_override: bool | None,
         random_seed: int | None = None,
-        context_phonemizer: Callable[[str, str], Any] | None = None,
+        context_phonemizer: Callable[..., Any] | None = None,
         audio_output_policy: AudioOutputPolicy = AudioOutputPolicy.PROCESSED,
         enable_sentence_ending_context: bool = False,
+        context_annotations: Sequence[Any] = (),
     ) -> list[PhonemeSegment]:
         """Preprocess phoneme segments for short sentence handling."""
         self._init_kokoro()
@@ -607,6 +608,7 @@ class Kokoro:
             context_phonemizer=context_phonemizer,
             audio_output_policy=audio_output_policy,
             enable_sentence_ending_context=enable_sentence_ending_context,
+            context_annotations=context_annotations,
         )
 
     def generate_raw_audio_segments(
