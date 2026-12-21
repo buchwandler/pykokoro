@@ -43,7 +43,7 @@ changelog
 - [Language codes and acoustic-profile discovery](languages.md)
 - [Frontends, installed lexicons, cache location, and asset progress](installation.md)
 - [Short-sentence configuration and modes](short_sentence_quality.md)
-- [Experimental sentence-ending context for English AKinVox `AV_brody`](sentence_ending_context.md)
+- [Experimental sentence-ending context for AV_ariala, AV_brody, AV_david, AV_elliott, and AV_ralph](sentence_ending_context.md)
 
 PyKokoro does not parse SSMD or YAML, create UtterPlans or AudioJobs, compose separate
 caller requests, insert cross-request silence, or apply document-level effects. The

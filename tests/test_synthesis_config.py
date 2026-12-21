@@ -175,16 +175,20 @@ def test_reference_only_model_requires_enrollment_and_keeps_english_default_stat
     assert regular.voice == "af_heart"
 
 
-def test_sentence_ending_context_selection_is_automatic_and_target_scoped() -> None:
+@pytest.mark.parametrize(
+    "voice",
+    ("AV_ariala", "AV_brody", "AV_david", "AV_elliott", "AV_ralph"),
+)
+def test_sentence_ending_context_selection_is_automatic_and_target_scoped(voice: str) -> None:
     default = SynthesisConfig(
         model_source="github",
         model_variant="akinvox-multispeaker-v1",
     )
-    resolved = resolve_synthesis_config(default, language="en-us", voice="AV_brody")
+    resolved = resolve_synthesis_config(default, language="en-us", voice=voice)
 
-    assert _uses_sentence_ending_context(resolved, language="en-us", voice=resolved.voice)
-    assert not _uses_sentence_ending_context(resolved, language="de-de", voice=resolved.voice)
-    assert not _uses_sentence_ending_context(resolved, language="en-us", voice="AV_ariala")
+    assert _uses_sentence_ending_context(resolved, language="en-us", voice=voice)
+    assert not _uses_sentence_ending_context(resolved, language="de-de", voice=voice)
+    assert not _uses_sentence_ending_context(resolved, language="en-us", voice="AV_cori")
 
     disabled = resolve_synthesis_config(
         SynthesisConfig(
@@ -193,9 +197,9 @@ def test_sentence_ending_context_selection_is_automatic_and_target_scoped() -> N
             model_variant="akinvox-multispeaker-v1",
         ),
         language="en-us",
-        voice="AV_brody",
+        voice=voice,
     )
-    assert not _uses_sentence_ending_context(disabled, language="en-us", voice=disabled.voice)
+    assert not _uses_sentence_ending_context(disabled, language="en-us", voice=voice)
 
     raw = resolve_synthesis_config(
         SynthesisConfig(
@@ -204,13 +208,13 @@ def test_sentence_ending_context_selection_is_automatic_and_target_scoped() -> N
             audio_output_policy=AudioOutputPolicy.RAW,
         ),
         language="en-us",
-        voice="AV_brody",
+        voice=voice,
     )
-    assert not _uses_sentence_ending_context(raw, language="en-us", voice=raw.voice)
+    assert not _uses_sentence_ending_context(raw, language="en-us", voice=voice)
 
     other_model = resolve_synthesis_config(
         SynthesisConfig(model_source="github", model_variant="v1.0"),
         language="en-us",
-        voice="AV_brody",
+        voice=voice,
     )
-    assert not _uses_sentence_ending_context(other_model, language="en-us", voice=other_model.voice)
+    assert not _uses_sentence_ending_context(other_model, language="en-us", voice=voice)

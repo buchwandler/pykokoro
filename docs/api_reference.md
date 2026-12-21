@@ -238,8 +238,9 @@ to apply its own default; an explicit integer requests that seed where supported
 Short-sentence handling is disabled unless explicitly enabled with `ShortSentenceConfig`
 or `GenerationConfig.enable_short_sentence`.
 
-Sentence-ending context for English AKinVox `AV_brody` is a separate experimental
-feature, enabled by default for eligible requests and disabled with
+Sentence-ending context for selected English AKinVox voices `AV_ariala`, `AV_brody`,
+`AV_david`, `AV_elliott`, and `AV_ralph` is a separate experimental feature, enabled by
+default for eligible requests and disabled with
 `GenerationConfig(enable_sentence_ending_context=False)`. See
 [sentence-ending context](sentence_ending_context.md) for scope, diagnostics, fallback
 behavior, and limitations.

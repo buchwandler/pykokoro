@@ -48,6 +48,11 @@ def _requires_raw_sample_identity(policy: AudioOutputPolicy) -> bool:
     return policy is AudioOutputPolicy.RAW
 
 
+_SENTENCE_ENDING_CONTEXT_VOICES = frozenset(
+    {"AV_ariala", "AV_brody", "AV_david", "AV_elliott", "AV_ralph"}
+)
+
+
 def _uses_sentence_ending_context(
     config: SynthesisConfig,
     *,
@@ -62,7 +67,7 @@ def _uses_sentence_ending_context(
         and config.model_variant == "akinvox-multispeaker-v1"
         and language_code == "en"
         and isinstance(voice, str)
-        and voice == "AV_brody"
+        and voice in _SENTENCE_ENDING_CONTEXT_VOICES
     )
 
 

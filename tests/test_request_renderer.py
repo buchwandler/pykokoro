@@ -124,7 +124,11 @@ def test_raw_policy_disables_akinvox_narration_context_selection() -> None:
     [
         ("AV_brody", None, AudioOutputPolicy.PROCESSED, True, True),
         ("AV_brody", None, AudioOutputPolicy.PROCESSED, False, False),
-        ("AV_ariala", None, AudioOutputPolicy.PROCESSED, True, False),
+        ("AV_ariala", None, AudioOutputPolicy.PROCESSED, True, True),
+        ("AV_david", None, AudioOutputPolicy.PROCESSED, True, True),
+        ("AV_elliott", None, AudioOutputPolicy.PROCESSED, True, True),
+        ("AV_ralph", None, AudioOutputPolicy.PROCESSED, True, True),
+        ("AV_cori", None, AudioOutputPolicy.PROCESSED, True, False),
         ("AV_brody", "caller-phonemes", AudioOutputPolicy.PROCESSED, True, False),
         ("AV_brody", None, AudioOutputPolicy.RAW, True, False),
     ],

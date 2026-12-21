@@ -132,7 +132,8 @@ waveform; it is not a composition API.
 - `GenerationConfig.enable_short_sentence` or `SynthesisConfig.short_sentence_config`
   explicitly enables short-sentence processing; leaving both unset keeps it off.
 - `GenerationConfig.enable_sentence_ending_context` defaults to enabled for eligible
-  English AKinVox `AV_brody` requests. Pass `False` to opt out; see
+  English AKinVox voices `AV_ariala`, `AV_brody`, `AV_david`, `AV_elliott`, and
+  `AV_ralph`. Pass `False` to opt out; see
   [sentence-ending context](sentence_ending_context.md) for limitations.
 - `RenderedSegment.synthesis_identity` and `voice_level_applications` expose cache
   identity and calibration outcomes.

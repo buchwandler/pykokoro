@@ -1,20 +1,20 @@
-# Sentence-ending context for AV_brody
+# Sentence-ending context for selected English AKinVox voices
 
 ## Status and scope
 
-Sentence-ending context is automatically enabled for eligible English AKinVox `AV_brody`
-requests. Set `GenerationConfig(enable_sentence_ending_context=False)` to explicitly
-disable it in PyKokoro. The user listened to one locally generated contextual sample and
-reported that it worked. This is useful evidence for the reported sentence, but it does
-not establish a safe crop for every sentence, punctuation mark, or seed. The local
-comparison did not establish general perceptual benefit or a reliably safe crop, and a
-previous experimental cut contained audible continuation. Fallback diagnostics remain
-important.
+Sentence-ending context is automatically enabled for eligible English AKinVox requests
+for `AV_ariala`, `AV_brody`, `AV_david`, `AV_elliott`, and `AV_ralph`. Set
+`GenerationConfig(enable_sentence_ending_context=False)` to explicitly disable it in
+PyKokoro. The user listened to one locally generated contextual sample and reported that
+it worked. This is useful evidence for the reported sentence, but it does not establish
+a safe crop for every sentence, punctuation mark, or seed. The local comparison did not
+establish general perceptual benefit or a reliably safe crop, and a previous
+experimental cut contained audible continuation. Fallback diagnostics remain important.
 
 The setting can affect only English requests whose effective model identity is GitHub
-`akinvox-multispeaker-v1` with voice `AV_brody`. Other voices, languages, models, and
-`AudioOutputPolicy.RAW` requests keep their existing behavior. `False` explicitly
-disables the treatment.
+`akinvox-multispeaker-v1` with one of `AV_ariala`, `AV_brody`, `AV_david`, `AV_elliott`,
+or `AV_ralph`. Other voices, languages, models, and `AudioOutputPolicy.RAW` requests
+keep their existing behavior. `False` explicitly disables the treatment.
 
 ```python
 config = SynthesisConfig(
@@ -77,7 +77,7 @@ requests do not share an artifact identity.
 The inspected VoiceRender checkout is `/home/nahrstaedt/src/wandler/voicerender` at
 revision `8014abdb5223ec1a2f4ce7c76242c9c9aaace482`. Its Kokoro adapter constructs
 `GenerationConfig` without this option, so the PyKokoro default automatically applies
-for eligible AV_brody requests. VoiceRender does not expose a caller-level opt-out or
+for any eligible voice request. VoiceRender does not expose a caller-level opt-out or
 forward the setting yet; that may be added downstream if users need it.
 
 The inspected Readio checkout is `/home/nahrstaedt/src/wandler/readio` at revision
