@@ -39,6 +39,18 @@ Inno v0.2 is a zero-shot voice tuner, not a strong identity cloner. It requires
 reference audio but no transcript, and returns a standard `[510, 1, 256]`
 `KokoroVoicePack` usable immediately with ordinary static Kokoro synthesis:
 
+Install the optional runtime dependencies with `pip install "pykokoro[cpu,inno]"`. The
+`inno` extra adds OnnxVoice's Inno runtime requirements.
+
+The published v1.0 r5 release provides the Inno enrollment artifacts. If a cached
+registry does not advertise Inno, refresh the model registry before enrolling.
+
+The maintained [`inno_tuner.py` example](../examples/inno_tuner.py) writes an AV_brody
+reference WAV and a second WAV with the same sentence followed by new text synthesized
+using the returned Inno voice pack. It uses separate AkinVox and Kokoro v1.0 models,
+which may download assets on first run. The comparison is for listening only. Inno tunes
+a voice but is not a strong identity cloner.
+
 ```python
 from pykokoro import KokoroSynthesizer, KokoroVoicePack
 

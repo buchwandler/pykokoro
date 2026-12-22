@@ -131,6 +131,7 @@ class Kokoro:
         inference_cache_max_bytes: int = 128 * 1024 * 1024,
         asset_progress: AssetProgressCallback | None = None,
         cache_dir: str | Path | None = None,
+        refresh_model_assets: bool = False,
     ) -> None:
         self._session: Any | None = None
         self._voice_manager: VoiceManager | None = None
@@ -191,6 +192,7 @@ class Kokoro:
         self._voices_path = voices_path
         self._asset_progress = asset_progress
         self._cache_dir = cache_dir
+        self._refresh_model_assets = refresh_model_assets
         # Voice database connection (for kokovoicelab integration)
         self._voice_db: sqlite3.Connection | None = None
 
@@ -401,6 +403,8 @@ class Kokoro:
                 quality=str(self._model_quality),
                 source=self._model_source if profile.voice_mode == "static" else None,
                 cache_dir=self._cache_dir,
+                refresh=self._refresh_model_assets,
+                force=self._refresh_model_assets,
                 progress=self._asset_progress,
             )
             runtime = open_installed_kokoro(

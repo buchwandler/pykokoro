@@ -40,7 +40,9 @@ def _canonical_metadata(metadata: Mapping[str, Any]) -> tuple[dict[str, Any], Ma
     if not isinstance(metadata, Mapping):
         raise InvalidVoiceError("voice pack metadata must be a mapping")
     try:
-        encoded = json.dumps(dict(metadata), sort_keys=True, separators=(",", ":"), allow_nan=False)
+        encoded = json.dumps(
+            _thaw_json(metadata), sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
         canonical = json.loads(encoded)
     except (TypeError, ValueError) as exc:
         raise InvalidVoiceError("voice pack metadata must contain JSON-compatible values") from exc

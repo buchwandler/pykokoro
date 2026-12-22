@@ -19,12 +19,19 @@ class RegistryClientStub:
 def test_discovery_exposes_voice_enroller_capabilities(monkeypatch) -> None:
     enroller = {
         "id": "inno-v0.2",
-        "kind": "zero-shot-tuner",
+        "kind": "kokoro-voicepack-tuner",
+        "input": "reference-audio",
         "transcript_required": False,
         "min_seconds": 3.0,
+        "recommended_seconds": 5.0,
         "max_seconds": 30.0,
-        "recommended_seconds": 10.0,
-        "output_format": "kokoro-voicepack-v1",
+        "output": {
+            "format": "kokoro-voicepack-v1",
+            "shape": [510, 1, 256],
+            "dtype": "float32",
+        },
+        "model_component": "inno_voicepack",
+        "metadata_component": "inno_tuner",
     }
     registry = ModelRegistry(
         {
@@ -65,11 +72,11 @@ def test_discovery_exposes_voice_enroller_capabilities(monkeypatch) -> None:
     assert inno_model.voice_enrollers == (
         VoiceEnrollerSpec(
             id="inno-v0.2",
-            kind="zero-shot-tuner",
+            kind="kokoro-voicepack-tuner",
             transcript_required=False,
             min_seconds=3.0,
             max_seconds=30.0,
-            recommended_seconds=10.0,
+            recommended_seconds=5.0,
             output_format="kokoro-voicepack-v1",
         ),
     )
@@ -82,12 +89,19 @@ def test_discovery_exposes_voice_enroller_capabilities(monkeypatch) -> None:
 def test_inno_model_resolution_defaults_to_v1_and_checks_capability() -> None:
     enroller = {
         "id": "inno-v0.2",
-        "kind": "zero-shot-tuner",
+        "kind": "kokoro-voicepack-tuner",
+        "input": "reference-audio",
         "transcript_required": False,
         "min_seconds": 3.0,
+        "recommended_seconds": 5.0,
         "max_seconds": 30.0,
-        "recommended_seconds": 10.0,
-        "output_format": "kokoro-voicepack-v1",
+        "output": {
+            "format": "kokoro-voicepack-v1",
+            "shape": [510, 1, 256],
+            "dtype": "float32",
+        },
+        "model_component": "inno_voicepack",
+        "metadata_component": "inno_tuner",
     }
     registry = ModelRegistry(
         {

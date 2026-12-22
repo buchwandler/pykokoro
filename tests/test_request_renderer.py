@@ -296,7 +296,9 @@ def test_raw_policy_rejects_postprocess_mutation(mutation: str, message: str) ->
         _render_audio_with_policy(backend, AudioOutputPolicy.RAW)
 
 
-def test_backend_factory_forwards_cache_dir(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+def test_backend_factory_forwards_cache_and_refresh_options(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
     import pykokoro.onnx_backend as onnx_backend
 
     captured: dict[str, Any] = {}
@@ -308,9 +310,13 @@ def test_backend_factory_forwards_cache_dir(monkeypatch: pytest.MonkeyPatch, tmp
     monkeypatch.setattr(onnx_backend, "Kokoro", Backend)
     renderer = OnnxRequestRenderer(FakeG2PAdapter())
 
-    renderer._create_backend(_config(cache_dir=tmp_path))
+    renderer._create_backend(_config(cache_dir=tmp_path, refresh_model_assets=True))
 
     assert captured["cache_dir"] == tmp_path
+    assert captured["refresh_model_assets"] is True
+    assert renderer._backend_configuration_key(_config()) != renderer._backend_configuration_key(
+        _config(refresh_model_assets=True)
+    )
 
 
 def test_renderer_keeps_one_request_independent_and_rebases_timings() -> None:

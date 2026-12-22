@@ -109,6 +109,7 @@ class SynthesisConfig:
     voice_level: VoiceLevelConfig = field(default_factory=VoiceLevelConfig)
     return_trace: bool = False
     cache_dir: Path | str | None = None
+    refresh_model_assets: bool = False
     allow_experimental_frontend: bool = False
 
     def __post_init__(self) -> None:

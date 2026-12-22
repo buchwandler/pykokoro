@@ -10,6 +10,7 @@ from examples import (
     asset_progress,
     error_handling,
     frontend_and_lexicons,
+    inno_tuner,
     language_routing,
     long_text,
     reference_voice,
@@ -260,3 +261,74 @@ def test_new_synthesis_examples_write_expected_outputs_without_inference(
     }
     actual = {path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*.wav")}
     assert actual == expected
+
+
+def test_inno_tuner_example_uses_separate_models_and_enrolls_reference(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    voice_pack = object()
+    instances: list[object] = []
+    calls: list[tuple[object, ...]] = []
+
+    class FakeSynthesizer:
+        def __init__(self, config: object) -> None:
+            self.config = config
+            instances.append(self)
+
+        def __enter__(self) -> FakeSynthesizer:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def enroll_voice(
+            self, reference_audio: Path, *, engine: str, language: str, name: str
+        ) -> object:
+            calls.append(("enroll", self.config, reference_audio, engine, language, name))
+            return voice_pack
+
+        def synthesize_text(self, text: str, *, language: str, voice: object) -> _FakeResult:
+            calls.append(("synthesize", self.config, text, language, voice))
+            return _FakeResult(id="inno-tuner", text=text, language=language, voice=voice)
+
+    monkeypatch.setattr(inno_tuner, "KokoroSynthesizer", FakeSynthesizer)
+    monkeypatch.setattr(inno_tuner, "artifact_path", lambda name: tmp_path / name)
+
+    inno_tuner.main()
+
+    reference_path = tmp_path / "inno_tuner_reference.wav"
+    tuned_path = tmp_path / "inno_tuner_comparison.wav"
+    assert len(instances) == 2
+    assert instances[0].config.model_variant == "akinvox-multispeaker-v1"
+    assert instances[1].config.model_variant == "v1.0"
+    assert instances[1].config.refresh_model_assets is True
+    assert instances[0].config.model_source == instances[1].config.model_source == "github"
+
+    enrollment = next(call for call in calls if call[0] == "enroll")
+    assert enrollment[2:] == (
+        reference_path,
+        "inno",
+        inno_tuner.LANGUAGE,
+        "inno-tuned-brody-reference",
+    )
+    synthesis_calls = [call for call in calls if call[0] == "synthesize"]
+    assert synthesis_calls[0][2:] == (
+        inno_tuner.REFERENCE_TEXT,
+        inno_tuner.LANGUAGE,
+        "AV_brody",
+    )
+    assert synthesis_calls[1][2:] == (
+        inno_tuner.COMPARISON_TEXT,
+        inno_tuner.LANGUAGE,
+        voice_pack,
+    )
+    assert reference_path.read_bytes() == tuned_path.read_bytes() == b"fake wav"
+
+    output = capsys.readouterr().out
+    assert "First run may download model assets" in output
+    assert inno_tuner.REFERENCE_TEXT in output
+    assert "Refreshing the model catalog and Inno v1.0 assets" in output
+    assert inno_tuner.COMPARISON_TEXT in output
+    assert str(reference_path) in output
+    assert str(tuned_path) in output
+    assert output.count("24000 Hz") == 2

@@ -94,6 +94,9 @@ def _voice_enroller_specs(
         kind = raw.get("kind")
         output_format = raw.get("output_format")
         transcript_required = raw.get("transcript_required")
+        output = raw.get("output")
+        if output_format is None and isinstance(output, Mapping):
+            output_format = output.get("format")
         minimum = raw.get("min_seconds")
         maximum = raw.get("max_seconds")
         recommended = raw.get("recommended_seconds")

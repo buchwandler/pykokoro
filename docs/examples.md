@@ -86,6 +86,12 @@ single-language showcase unless noted. Run one directly with the command shown.
 | [`all_voices.py`](../examples/all_voices.py)<br>`python examples/all_voices.py --list-only` (inventory)<br>`python examples/all_voices.py` (render) | Uses model discovery to enumerate profiles, then submits one independent synthesis request per selected voice. The script itself assembles a comparison WAV on the caller side. | Inventory may refresh registry metadata. Rendering can download many model/voice assets, use substantial storage, and run for a long time on CPU; list-only does not synthesize. | `all_voices.wav`; with `--compare-leveling`, `all_voices_raw.wav` and `all_voices_calibrated.wav` |
 | [`short_sentence_demo.py`](../examples/short_sentence_demo.py)<br>`python examples/short_sentence_demo.py`                                          | Compares disabled, wrap, phrase, and randomized-phrase `ShortSentenceConfig` modes; joins comparison sections in example code, not in the engine.                               | May download model assets; high CPU cost (many short requests across four modes).                                                                                                | `short_sentence_demo.wav` (caller-assembled)                                                      |
 
+| [`inno_tuner.py`](../examples/inno_tuner.py)<br>`python examples/inno_tuner.py` |
+Renders an AV_brody reference, enrolls it with Inno, and compares synthesis with the
+returned voice pack. | Requires `pykokoro[cpu,inno]` and the v1.0 r5 registry entry.
+First-run downloads have high CPU and storage cost. | `inno_tuner_reference.wav`,
+`inno_tuner_comparison.wav` |
+
 Every runnable script is listed above. `__init__.py`, `_output.py`, and `run_all.py` are
 support modules rather than synthesis examples. For API details, see the
 [reference](api_reference.md).

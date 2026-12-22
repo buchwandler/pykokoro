@@ -49,9 +49,9 @@ def test_feature_and_language_groups_are_separate() -> None:
 
 def test_optional_selection_adds_heavy_showcases() -> None:
     names = {path.name for path in run_all._example_paths(include_optional=True)}
-    assert {"all_voices.py", "short_sentence_demo.py"} <= names
+    assert {"all_voices.py", "short_sentence_demo.py", "inno_tuner.py"} <= names
     explicit = {path.name for path in run_all._example_paths(group="optional-heavy")}
-    assert explicit == {"all_voices.py", "short_sentence_demo.py"}
+    assert explicit == {"all_voices.py", "short_sentence_demo.py", "inno_tuner.py"}
 
 
 def test_run_examples_continues_and_reports_failures(monkeypatch, tmp_path) -> None:

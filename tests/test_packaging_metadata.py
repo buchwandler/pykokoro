@@ -81,6 +81,14 @@ def test_provider_extras_do_not_install_every_runtime_distribution() -> None:
     )
 
 
+def test_inno_extra_installs_onnxvoice_optional_dependencies() -> None:
+    optional = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "optional-dependencies"
+    ]
+
+    assert optional["inno"] == ["onnxvoice[inno]>=0.2.18,<0.3"]
+
+
 def test_akinvox_german_frontend_job_pins_espeak_ng_151() -> None:
     workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
 

@@ -203,7 +203,6 @@ def normalize_kokoro_ref(ref: str) -> str:
 # Mapping from PyKokoro's ModelSource to OnnxVoice distribution IDs.
 # OnnxVoice uses specific distribution IDs that may differ from PyKokoro's source names.
 _DISTRIBUTION_MAP: dict[tuple[str, str], str] = {
-    ("github", "v1.0"): "github-model-files-v1.0-timestamped-r4",
     ("github", "v1.1-zh"): "github-model-files-v1.1",
     (
         "github",
@@ -212,11 +211,10 @@ _DISTRIBUTION_MAP: dict[tuple[str, str], str] = {
 }
 
 
-def onnxvoice_distribution_for(*, source: str, variant: str) -> str:
-    """Translate PyKokoro's ModelSource and variant to an exact OnnxVoice distribution ID.
-
-    Raises ConfigurationError if the explicit source/variant pair has no mapping.
-    """
+def onnxvoice_distribution_for(*, source: str, variant: str) -> str | None:
+    """Use the OnnxVoice catalog default for v1.0, which has versioned releases."""
+    if source == "github" and variant == "v1.0":
+        return None
     try:
         return _DISTRIBUTION_MAP[(source, variant)]
     except KeyError as exc:

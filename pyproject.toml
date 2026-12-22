@@ -72,6 +72,7 @@ gpu = ["onnxvoice[gpu]>=0.2.17,<0.3"]
 openvino = ["onnxvoice[openvino]>=0.2.17,<0.3"]
 directml = ["onnxvoice[directml]>=0.2.17,<0.3"]
 coreml = ["onnxvoice[coreml]>=0.2.17,<0.3"]
+inno = ["onnxvoice[inno]>=0.2.18,<0.3"]
 goruut = [
     "kokorog2p[goruut]>=0.9.8,<1.0",
 ]

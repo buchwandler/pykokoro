@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import MappingProxyType
 
 import numpy as np
 import pytest
@@ -31,6 +32,20 @@ def test_voice_pack_copies_read_only_data_and_fingerprints_metadata() -> None:
             pack.data, name="speaker", engine="inno-v0.2", metadata={"version": 3}
         ).fingerprint
     )
+
+
+def test_voice_pack_accepts_recursively_immutable_metadata() -> None:
+    metadata = MappingProxyType(
+        {
+            "enroller": MappingProxyType({"id": "inno-v0.2"}),
+            "blend_names": ("pack-a", "pack-b"),
+        }
+    )
+
+    pack = KokoroVoicePack.from_array(make_data(), metadata=metadata)
+
+    assert pack.metadata["enroller"]["id"] == "inno-v0.2"
+    assert pack.metadata["blend_names"] == ("pack-a", "pack-b")
 
 
 def test_voice_pack_accepts_float16_and_from_array_canonicalizes_to_float32() -> None:

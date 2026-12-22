@@ -577,6 +577,7 @@ class OnnxRequestRenderer:
             "inference_cache_enabled",
             "inference_cache_max_bytes",
             "asset_progress",
+            "refresh_model_assets",
             "allow_experimental_frontend",
         )
         return tuple(repr(getattr(config, name)) for name in fields)
@@ -598,6 +599,7 @@ class OnnxRequestRenderer:
             provider_options=config.provider_options,
             vocab_version=profile.tokenizer_vocab_version,
             cache_dir=config.cache_dir,
+            refresh_model_assets=config.refresh_model_assets,
             tokenizer_config=config.tokenizer_config,
             model_quality=config.model_quality,
             model_source=config.model_source or "github",

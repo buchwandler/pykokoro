@@ -155,6 +155,10 @@ For optional direct playback, install `pykokoro[cpu,playback]`. PyKokoro writes 
 files through `soundfile`; `RenderedSegment.play()` uses the optional `sounddevice`
 dependency. Install `espeak-ng` when selecting an eSpeak frontend or fallback.
 
+For Inno voice enrollment, install `pykokoro[cpu,inno]`. See
+[the voice-enrollment guide](docs/reference_voice.md) for model and catalog
+availability.
+
 ## Feature guides
 
 - [Basic usage, request reuse, cache configuration, and typed errors](docs/basic_usage.md)

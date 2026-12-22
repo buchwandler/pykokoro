@@ -46,6 +46,11 @@ forwarded to the backend at installation time. The default `None` delegates to t
 backend's normal cache. Explicit custom `model_path` or `voices_path` files continue to
 be used as given; this does not relocate caller-owned files.
 
+For managed installations, `SynthesisConfig.refresh_model_assets=True` refreshes the
+OnnxVoice catalog and reinstalls the selected distribution. Use this when a cached
+installation predates required artifacts or runtime capabilities. Refreshing may
+download updated model assets.
+
 ```python
 from pathlib import Path
 

@@ -46,12 +46,15 @@ def test_backend_forwards_cache_dir_to_managed_install(
     backend._model_artifacts = None
     backend._voices_path = None
     backend._cache_dir = tmp_path
+    backend._refresh_model_assets = True
     backend._asset_progress = None
 
     with pytest.raises(InstallReached):
         backend._init_kokoro_locked()
 
     assert calls[0]["cache_dir"] == tmp_path
+    assert calls[0]["refresh"] is True
+    assert calls[0]["force"] is True
     with pytest.raises(ConfigurationError, match="Not a Kokoro"):
         boundary.normalize_kokoro_ref("piper:en_US")
 
@@ -149,7 +152,7 @@ def test_resolve_maps_installation_metadata(
             assert ref == "kokoro:v1.0"
             assert kwargs == {
                 "quality": "fp32",
-                "distribution": "github-model-files-v1.0-timestamped-r4",
+                "distribution": None,
             }
             return installation
 
@@ -489,11 +492,8 @@ def test_summarize_inference_is_json_safe() -> None:
     assert outputs == {"duration": {"shape": [1, 4], "dtype": "int64", "count": 4}}
 
 
-def test_onnxvoice_distribution_for_maps_github_variants() -> None:
-    assert (
-        boundary.onnxvoice_distribution_for(source="github", variant="v1.0")
-        == "github-model-files-v1.0-timestamped-r4"
-    )
+def test_onnxvoice_distribution_for_defers_versioned_v1_release_but_maps_others() -> None:
+    assert boundary.onnxvoice_distribution_for(source="github", variant="v1.0") is None
     assert (
         boundary.onnxvoice_distribution_for(source="github", variant="v1.1-zh")
         == "github-model-files-v1.1"
