@@ -1,0 +1,642 @@
+ README.md                              |  4 ++
+ docs/basic_usage.md                    |  5 +++
+ docs/examples.md                       |  6 +++
+ docs/reference_voice.md                | 12 +++++
+ examples/README.md                     | 15 ++++---
+ examples/inno_tuner.py                 | 81 ++++++++++++++++++++++++++++++++++
+ examples/run_all.py                    |  2 +-
+ pykokoro/_onnxvoice.py                 | 10 ++---
+ pykokoro/model_registry.py             |  3 ++
+ pykokoro/onnx_backend.py               |  4 ++
+ pykokoro/request_renderer.py           |  2 +
+ pykokoro/synthesis_config.py           |  1 +
+ pykokoro/voice_pack.py                 |  4 +-
+ pyproject.toml                         |  1 +
+ tests/test_example_runner.py           |  4 +-
+ tests/test_new_examples.py             | 72 ++++++++++++++++++++++++++++++
+ tests/test_onnxvoice_boundary.py       | 12 ++---
+ tests/test_packaging_metadata.py       |  8 ++++
+ tests/test_request_renderer.py         | 10 ++++-
+ tests/test_voice_enroller_discovery.py | 30 +++++++++----
+ tests/test_voice_pack.py               | 15 +++++++
+ 21 files changed, 268 insertions(+), 33 deletions(-)
+
+diff --git a/README.md b/README.md
+index 8851c96..a3636aa 100644
+--- a/README.md
++++ b/README.md
+@@ -155,6 +155,10 @@ For optional direct playback, install `pykokoro[cpu,playback]`. PyKokoro writes
+ files through `soundfile`; `RenderedSegment.play()` uses the optional `sounddevice`
+ dependency. Install `espeak-ng` when selecting an eSpeak frontend or fallback.
+
++For Inno voice enrollment, install `pykokoro[cpu,inno]`. See
++[the voice-enrollment guide](docs/reference_voice.md) for model and catalog
++availability.
++
+ ## Feature guides
+
+ - [Basic usage, request reuse, cache configuration, and typed errors](docs/basic_usage.md)
+diff --git a/docs/basic_usage.md b/docs/basic_usage.md
+index 22f0a56..a69ded7 100644
+--- a/docs/basic_usage.md
++++ b/docs/basic_usage.md
+@@ -46,6 +46,11 @@ forwarded to the backend at installation time. The default `None` delegates to t
+ backend's normal cache. Explicit custom `model_path` or `voices_path` files continue to
+ be used as given; this does not relocate caller-owned files.
+
++For managed installations, `SynthesisConfig.refresh_model_assets=True` refreshes the
++OnnxVoice catalog and reinstalls the selected distribution. Use this when a cached
++installation predates required artifacts or runtime capabilities. Refreshing may
++download updated model assets.
++
+ ```python
+ from pathlib import Path
+
+diff --git a/docs/examples.md b/docs/examples.md
+index 58a3e6d..e1c9bc8 100644
+--- a/docs/examples.md
++++ b/docs/examples.md
+@@ -86,6 +86,12 @@ single-language showcase unless noted. Run one directly with the command shown.
+ | [`all_voices.py`](../examples/all_voices.py)<br>`python examples/all_voices.py --list-only` (inventory)<br>`python examples/all_voices.py` (render) | Uses model discovery to enumerate profiles, then submits one independent synthesis request per selected voice. The script itself assembles a comparison WAV on the caller side. | Inventory may refresh registry metadata. Rendering can download many model/voice assets, use substantial storage, and run for a long time on CPU; list-only does not synthesize. | `all_voices.wav`; with `--compare-leveling`, `all_voices_raw.wav` and `all_voices_calibrated.wav` |
+ | [`short_sentence_demo.py`](../examples/short_sentence_demo.py)<br>`python examples/short_sentence_demo.py`                                          | Compares disabled, wrap, phrase, and randomized-phrase `ShortSentenceConfig` modes; joins comparison sections in example code, not in the engine.                               | May download model assets; high CPU cost (many short requests across four modes).                                                                                                | `short_sentence_demo.wav` (caller-assembled)                                                      |
+
++| [`inno_tuner.py`](../examples/inno_tuner.py)<br>`python examples/inno_tuner.py` |
++Renders an AV_brody reference, enrolls it with Inno, and compares synthesis with the
++returned voice pack. | Requires `pykokoro[cpu,inno]` and the v1.0 r5 registry entry.
++First-run downloads have high CPU and storage cost. | `inno_tuner_reference.wav`,
++`inno_tuner_comparison.wav` |
++
+ Every runnable script is listed above. `__init__.py`, `_output.py`, and `run_all.py` are
+ support modules rather than synthesis examples. For API details, see the
+ [reference](api_reference.md).
+diff --git a/docs/reference_voice.md b/docs/reference_voice.md
+index a148b28..454886f 100644
+--- a/docs/reference_voice.md
++++ b/docs/reference_voice.md
+@@ -39,6 +39,18 @@ Inno v0.2 is a zero-shot voice tuner, not a strong identity cloner. It requires
+ reference audio but no transcript, and returns a standard `[510, 1, 256]`
+ `KokoroVoicePack` usable immediately with ordinary static Kokoro synthesis:
+
++Install the optional runtime dependencies with `pip install "pykokoro[cpu,inno]"`. The
++`inno` extra adds OnnxVoice's Inno runtime requirements.
++
++The published v1.0 r5 release provides the Inno enrollment artifacts. If a cached
++registry does not advertise Inno, refresh the model registry before enrolling.
++
++The maintained [`inno_tuner.py` example](../examples/inno_tuner.py) writes an AV_brody
++reference WAV and a second WAV with the same sentence followed by new text synthesized
++using the returned Inno voice pack. It uses separate AkinVox and Kokoro v1.0 models,
++which may download assets on first run. The comparison is for listening only. Inno tunes
++a voice but is not a strong identity cloner.
++
+ ```python
+ from pykokoro import KokoroSynthesizer, KokoroVoicePack
+
+diff --git a/examples/README.md b/examples/README.md
+index 7321add..1d49878 100644
+--- a/examples/README.md
++++ b/examples/README.md
+@@ -36,13 +36,14 @@ does not run synthesis.
+
+ ## Feature examples
+
+-| Script / command                                                                                                                         | Purpose and demonstrated API                                                                                                               | Assets, network, and cost                                               | Expected output                                                         |
+-| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+-| [`english.py`](english.py)<br>`python examples/english.py`                                                                               | Synthesizes text, inspects `prepare()` phonemes, and resubmits them as whole-request `SynthesisSegment.phonemes`.                          | May download assets; two short inferences, low-to-medium CPU cost.      | `english_demo.wav`, `english_phonemes_demo.wav`                         |
+-| [`language_routing.py`](language_routing.py)<br>`python examples/language_routing.py`                                                    | Compares automatic `LanguageRoutingConfig` with an explicit deterministic `PronunciationOverride`; acoustic model and voice stay explicit. | May download assets; low-to-medium cost for two requests.               | `automatic-routing.wav`, `explicit-german-span.wav`                     |
+-| [`frontend_and_lexicons.py`](frontend_and_lexicons.py)<br>`python examples/frontend_and_lexicons.py`                                     | Inspects offline `discover_lexicons()` metadata and builds an installed-only `TokenizerConfig`; no inference is run.                       | No model/lexicon asset provisioning; offline metadata lookup, low cost. | Printed lexicon inventory and configuration; no file.                   |
+-| [`asset_progress.py`](asset_progress.py)<br>`python examples/asset_progress.py`<br>`python examples/asset_progress.py --custom-callback` | Uses `ConsoleAssetProgress` or a typed `AssetProgressEvent` callback for managed model downloads.                                          | May download assets; low CPU cost for one request.                      | `asset_progress.wav` plus progress events                               |
+-| [`error_handling.py`](error_handling.py)<br>`python examples/error_handling.py`                                                          | Shows narrow public catches for invalid language, voice, pronunciation, and input-too-long errors.                                         | On the valid path, may download assets; low CPU cost.                   | Normally `error_handling.wav`; caught failures print a message instead. |
++| Script / command                                                                                                                         | Purpose and demonstrated API                                                                                                               | Assets, network, and cost                                                                                               | Expected output                                                         |
++| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
++| [`english.py`](english.py)<br>`python examples/english.py`                                                                               | Synthesizes text, inspects `prepare()` phonemes, and resubmits them as whole-request `SynthesisSegment.phonemes`.                          | May download assets; two short inferences, low-to-medium CPU cost.                                                      | `english_demo.wav`, `english_phonemes_demo.wav`                         |
++| [`language_routing.py`](language_routing.py)<br>`python examples/language_routing.py`                                                    | Compares automatic `LanguageRoutingConfig` with an explicit deterministic `PronunciationOverride`; acoustic model and voice stay explicit. | May download assets; low-to-medium cost for two requests.                                                               | `automatic-routing.wav`, `explicit-german-span.wav`                     |
++| [`frontend_and_lexicons.py`](frontend_and_lexicons.py)<br>`python examples/frontend_and_lexicons.py`                                     | Inspects offline `discover_lexicons()` metadata and builds an installed-only `TokenizerConfig`; no inference is run.                       | No model/lexicon asset provisioning; offline metadata lookup, low cost.                                                 | Printed lexicon inventory and configuration; no file.                   |
++| [`asset_progress.py`](asset_progress.py)<br>`python examples/asset_progress.py`<br>`python examples/asset_progress.py --custom-callback` | Uses `ConsoleAssetProgress` or a typed `AssetProgressEvent` callback for managed model downloads.                                          | May download assets; low CPU cost for one request.                                                                      | `asset_progress.wav` plus progress events                               |
++| [`error_handling.py`](error_handling.py)<br>`python examples/error_handling.py`                                                          | Shows narrow public catches for invalid language, voice, pronunciation, and input-too-long errors.                                         | On the valid path, may download assets; low CPU cost.                                                                   | Normally `error_handling.wav`; caught failures print a message instead. |
++| [`inno_tuner.py`](inno_tuner.py)<br>`python examples/inno_tuner.py`                                                                      | Renders an AV_brody reference, enrolls it with Inno without a transcript, then synthesizes with the returned voice pack.                   | Requires `pykokoro[cpu,inno]`. Requires the v1.0 r5 registry entry. First-run downloads have high CPU and storage cost. | `inno_tuner_reference.wav`, `inno_tuner_comparison.wav`                 |
+
+ ## Input-driven reference voice example
+
+diff --git a/examples/inno_tuner.py b/examples/inno_tuner.py
+new file mode 100644
+index 0000000..70f0626
+--- /dev/null
++++ b/examples/inno_tuner.py
+@@ -0,0 +1,81 @@
++"""Compare AV_brody speech with an Inno-tuned voice pack.
++
++Run with ``python examples/inno_tuner.py``. The first run may download model
++assets for the AkinVox Brody reference and the Kokoro v1.0 Inno enroller.
++"""
++
++from __future__ import annotations
++
++from pykokoro import GenerationConfig, KokoroSynthesizer, SynthesisConfig
++
++try:
++    from ._output import artifact_path
++except ImportError:
++    from _output import artifact_path
++
++LANGUAGE = "en-us"
++REFERENCE_TEXT = (
++    "Beyond the last house in the village, a narrow path crossed the meadow, where the morning "
++    "light touched the grass and a small stream moved quietly beneath the old stone bridge."
++)
++FOLLOWUP_TEXT = (
++    "Today, we will follow the river toward the hills and see what the afternoon brings."
++)
++COMPARISON_TEXT = f"{REFERENCE_TEXT} {FOLLOWUP_TEXT}"
++
++BRODY_CONFIG = SynthesisConfig(
++    voice="AV_brody",
++    model_source="github",
++    model_variant="akinvox-multispeaker-v1",
++    generation=GenerationConfig(lang=LANGUAGE),
++)
++INNO_CONFIG = SynthesisConfig(
++    model_source="github",
++    model_variant="v1.0",
++    refresh_model_assets=True,
++    generation=GenerationConfig(lang=LANGUAGE),
++)
++
++
++def main() -> None:
++    reference_path = artifact_path("inno_tuner_reference.wav")
++    tuned_path = artifact_path("inno_tuner_comparison.wav")
++
++    print("First run may download model assets for AV_brody and the Inno v1.0 enroller.")
++    print("Refreshing the model catalog and Inno v1.0 assets to avoid stale cached capabilities.")
++    print(f"Rendering AV_brody reference: {REFERENCE_TEXT}")
++    with KokoroSynthesizer(BRODY_CONFIG) as synthesizer:
++        reference = synthesizer.synthesize_text(
++            REFERENCE_TEXT,
++            language=LANGUAGE,
++            voice="AV_brody",
++        )
++    reference.save_wav(reference_path)
++    print(
++        f"Reference WAV: {reference_path} "
++        f"({len(reference.audio) / reference.sample_rate:.2f} s, {reference.sample_rate} Hz)"
++    )
++
++    print("Enrolling the reference audio with Inno, without a transcript.")
++    with KokoroSynthesizer(INNO_CONFIG) as synthesizer:
++        voice_pack = synthesizer.enroll_voice(
++            reference_path,
++            engine="inno",
++            language=LANGUAGE,
++            name="inno-tuned-brody-reference",
++        )
++        print(f"Rendering Inno-tuned text: {COMPARISON_TEXT}")
++        tuned = synthesizer.synthesize_text(
++            COMPARISON_TEXT,
++            language=LANGUAGE,
++            voice=voice_pack,
++        )
++    tuned.save_wav(tuned_path)
++    print(
++        f"Inno-tuned WAV: {tuned_path} "
++        f"({len(tuned.audio) / tuned.sample_rate:.2f} s, {tuned.sample_rate} Hz)"
++    )
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/examples/run_all.py b/examples/run_all.py
+index 207fe10..70fffb1 100644
+--- a/examples/run_all.py
++++ b/examples/run_all.py
+@@ -44,7 +44,7 @@ _GROUPS: dict[str, set[str]] = {
+         "portuguese.py",
+         "spanish.py",
+     },
+-    "optional-heavy": {"all_voices.py", "short_sentence_demo.py"},
++    "optional-heavy": {"all_voices.py", "short_sentence_demo.py", "inno_tuner.py"},
+ }
+ _GROUP_CHOICES = tuple(_GROUPS)
+ RunCommand = Callable[..., subprocess.CompletedProcess[str]]
+diff --git a/pykokoro/_onnxvoice.py b/pykokoro/_onnxvoice.py
+index e1bcf10..e8c9f17 100644
+--- a/pykokoro/_onnxvoice.py
++++ b/pykokoro/_onnxvoice.py
+@@ -203,7 +203,6 @@ def normalize_kokoro_ref(ref: str) -> str:
+ # Mapping from PyKokoro's ModelSource to OnnxVoice distribution IDs.
+ # OnnxVoice uses specific distribution IDs that may differ from PyKokoro's source names.
+ _DISTRIBUTION_MAP: dict[tuple[str, str], str] = {
+-    ("github", "v1.0"): "github-model-files-v1.0-timestamped-r4",
+     ("github", "v1.1-zh"): "github-model-files-v1.1",
+     (
+         "github",
+@@ -212,11 +211,10 @@ _DISTRIBUTION_MAP: dict[tuple[str, str], str] = {
+ }
+
+
+-def onnxvoice_distribution_for(*, source: str, variant: str) -> str:
+-    """Translate PyKokoro's ModelSource and variant to an exact OnnxVoice distribution ID.
+-
+-    Raises ConfigurationError if the explicit source/variant pair has no mapping.
+-    """
++def onnxvoice_distribution_for(*, source: str, variant: str) -> str | None:
++    """Use the OnnxVoice catalog default for v1.0, which has versioned releases."""
++    if source == "github" and variant == "v1.0":
++        return None
+     try:
+         return _DISTRIBUTION_MAP[(source, variant)]
+     except KeyError as exc:
+diff --git a/pykokoro/model_registry.py b/pykokoro/model_registry.py
+index c247c2a..2e01490 100644
+--- a/pykokoro/model_registry.py
++++ b/pykokoro/model_registry.py
+@@ -94,6 +94,9 @@ def _voice_enroller_specs(
+         kind = raw.get("kind")
+         output_format = raw.get("output_format")
+         transcript_required = raw.get("transcript_required")
++        output = raw.get("output")
++        if output_format is None and isinstance(output, Mapping):
++            output_format = output.get("format")
+         minimum = raw.get("min_seconds")
+         maximum = raw.get("max_seconds")
+         recommended = raw.get("recommended_seconds")
+diff --git a/pykokoro/onnx_backend.py b/pykokoro/onnx_backend.py
+index d078e42..303431a 100644
+--- a/pykokoro/onnx_backend.py
++++ b/pykokoro/onnx_backend.py
+@@ -131,6 +131,7 @@ class Kokoro:
+         inference_cache_max_bytes: int = 128 * 1024 * 1024,
+         asset_progress: AssetProgressCallback | None = None,
+         cache_dir: str | Path | None = None,
++        refresh_model_assets: bool = False,
+     ) -> None:
+         self._session: Any | None = None
+         self._voice_manager: VoiceManager | None = None
+@@ -191,6 +192,7 @@ class Kokoro:
+         self._voices_path = voices_path
+         self._asset_progress = asset_progress
+         self._cache_dir = cache_dir
++        self._refresh_model_assets = refresh_model_assets
+         # Voice database connection (for kokovoicelab integration)
+         self._voice_db: sqlite3.Connection | None = None
+
+@@ -401,6 +403,8 @@ class Kokoro:
+                 quality=str(self._model_quality),
+                 source=self._model_source if profile.voice_mode == "static" else None,
+                 cache_dir=self._cache_dir,
++                refresh=self._refresh_model_assets,
++                force=self._refresh_model_assets,
+                 progress=self._asset_progress,
+             )
+             runtime = open_installed_kokoro(
+diff --git a/pykokoro/request_renderer.py b/pykokoro/request_renderer.py
+index 34a74c4..c084620 100644
+--- a/pykokoro/request_renderer.py
++++ b/pykokoro/request_renderer.py
+@@ -577,6 +577,7 @@ class OnnxRequestRenderer:
+             "inference_cache_enabled",
+             "inference_cache_max_bytes",
+             "asset_progress",
++            "refresh_model_assets",
+             "allow_experimental_frontend",
+         )
+         return tuple(repr(getattr(config, name)) for name in fields)
+@@ -598,6 +599,7 @@ class OnnxRequestRenderer:
+             provider_options=config.provider_options,
+             vocab_version=profile.tokenizer_vocab_version,
+             cache_dir=config.cache_dir,
++            refresh_model_assets=config.refresh_model_assets,
+             tokenizer_config=config.tokenizer_config,
+             model_quality=config.model_quality,
+             model_source=config.model_source or "github",
+diff --git a/pykokoro/synthesis_config.py b/pykokoro/synthesis_config.py
+index be875c3..3077c19 100644
+--- a/pykokoro/synthesis_config.py
++++ b/pykokoro/synthesis_config.py
+@@ -109,6 +109,7 @@ class SynthesisConfig:
+     voice_level: VoiceLevelConfig = field(default_factory=VoiceLevelConfig)
+     return_trace: bool = False
+     cache_dir: Path | str | None = None
++    refresh_model_assets: bool = False
+     allow_experimental_frontend: bool = False
+
+     def __post_init__(self) -> None:
+diff --git a/pykokoro/voice_pack.py b/pykokoro/voice_pack.py
+index 22191d7..0f27169 100644
+--- a/pykokoro/voice_pack.py
++++ b/pykokoro/voice_pack.py
+@@ -40,7 +40,9 @@ def _canonical_metadata(metadata: Mapping[str, Any]) -> tuple[dict[str, Any], Ma
+     if not isinstance(metadata, Mapping):
+         raise InvalidVoiceError("voice pack metadata must be a mapping")
+     try:
+-        encoded = json.dumps(dict(metadata), sort_keys=True, separators=(",", ":"), allow_nan=False)
++        encoded = json.dumps(
++            _thaw_json(metadata), sort_keys=True, separators=(",", ":"), allow_nan=False
++        )
+         canonical = json.loads(encoded)
+     except (TypeError, ValueError) as exc:
+         raise InvalidVoiceError("voice pack metadata must contain JSON-compatible values") from exc
+diff --git a/pyproject.toml b/pyproject.toml
+index fa0a975..9615583 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -72,6 +72,7 @@ gpu = ["onnxvoice[gpu]>=0.2.17,<0.3"]
+ openvino = ["onnxvoice[openvino]>=0.2.17,<0.3"]
+ directml = ["onnxvoice[directml]>=0.2.17,<0.3"]
+ coreml = ["onnxvoice[coreml]>=0.2.17,<0.3"]
++inno = ["onnxvoice[inno]>=0.2.18,<0.3"]
+ goruut = [
+     "kokorog2p[goruut]>=0.9.8,<1.0",
+ ]
+diff --git a/tests/test_example_runner.py b/tests/test_example_runner.py
+index f7ab6e1..3ad70c9 100644
+--- a/tests/test_example_runner.py
++++ b/tests/test_example_runner.py
+@@ -49,9 +49,9 @@ def test_feature_and_language_groups_are_separate() -> None:
+
+ def test_optional_selection_adds_heavy_showcases() -> None:
+     names = {path.name for path in run_all._example_paths(include_optional=True)}
+-    assert {"all_voices.py", "short_sentence_demo.py"} <= names
++    assert {"all_voices.py", "short_sentence_demo.py", "inno_tuner.py"} <= names
+     explicit = {path.name for path in run_all._example_paths(group="optional-heavy")}
+-    assert explicit == {"all_voices.py", "short_sentence_demo.py"}
++    assert explicit == {"all_voices.py", "short_sentence_demo.py", "inno_tuner.py"}
+
+
+ def test_run_examples_continues_and_reports_failures(monkeypatch, tmp_path) -> None:
+diff --git a/tests/test_new_examples.py b/tests/test_new_examples.py
+index 7e50e4c..40d4088 100644
+--- a/tests/test_new_examples.py
++++ b/tests/test_new_examples.py
+@@ -10,6 +10,7 @@ from examples import (
+     asset_progress,
+     error_handling,
+     frontend_and_lexicons,
++    inno_tuner,
+     language_routing,
+     long_text,
+     reference_voice,
+@@ -260,3 +261,74 @@ def test_new_synthesis_examples_write_expected_outputs_without_inference(
+     }
+     actual = {path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*.wav")}
+     assert actual == expected
++
++
++def test_inno_tuner_example_uses_separate_models_and_enrolls_reference(
++    monkeypatch, tmp_path: Path, capsys
++) -> None:
++    voice_pack = object()
++    instances: list[object] = []
++    calls: list[tuple[object, ...]] = []
++
++    class FakeSynthesizer:
++        def __init__(self, config: object) -> None:
++            self.config = config
++            instances.append(self)
++
++        def __enter__(self) -> FakeSynthesizer:
++            return self
++
++        def __exit__(self, *args: object) -> None:
++            return None
++
++        def enroll_voice(
++            self, reference_audio: Path, *, engine: str, language: str, name: str
++        ) -> object:
++            calls.append(("enroll", self.config, reference_audio, engine, language, name))
++            return voice_pack
++
++        def synthesize_text(self, text: str, *, language: str, voice: object) -> _FakeResult:
++            calls.append(("synthesize", self.config, text, language, voice))
++            return _FakeResult(id="inno-tuner", text=text, language=language, voice=voice)
++
++    monkeypatch.setattr(inno_tuner, "KokoroSynthesizer", FakeSynthesizer)
++    monkeypatch.setattr(inno_tuner, "artifact_path", lambda name: tmp_path / name)
++
++    inno_tuner.main()
++
++    reference_path = tmp_path / "inno_tuner_reference.wav"
++    tuned_path = tmp_path / "inno_tuner_comparison.wav"
++    assert len(instances) == 2
++    assert instances[0].config.model_variant == "akinvox-multispeaker-v1"
++    assert instances[1].config.model_variant == "v1.0"
++    assert instances[1].config.refresh_model_assets is True
++    assert instances[0].config.model_source == instances[1].config.model_source == "github"
++
++    enrollment = next(call for call in calls if call[0] == "enroll")
++    assert enrollment[2:] == (
++        reference_path,
++        "inno",
++        inno_tuner.LANGUAGE,
++        "inno-tuned-brody-reference",
++    )
++    synthesis_calls = [call for call in calls if call[0] == "synthesize"]
++    assert synthesis_calls[0][2:] == (
++        inno_tuner.REFERENCE_TEXT,
++        inno_tuner.LANGUAGE,
++        "AV_brody",
++    )
++    assert synthesis_calls[1][2:] == (
++        inno_tuner.COMPARISON_TEXT,
++        inno_tuner.LANGUAGE,
++        voice_pack,
++    )
++    assert reference_path.read_bytes() == tuned_path.read_bytes() == b"fake wav"
++
++    output = capsys.readouterr().out
++    assert "First run may download model assets" in output
++    assert inno_tuner.REFERENCE_TEXT in output
++    assert "Refreshing the model catalog and Inno v1.0 assets" in output
++    assert inno_tuner.COMPARISON_TEXT in output
++    assert str(reference_path) in output
++    assert str(tuned_path) in output
++    assert output.count("24000 Hz") == 2
+diff --git a/tests/test_onnxvoice_boundary.py b/tests/test_onnxvoice_boundary.py
+index ba1a9a6..44bdde3 100644
+--- a/tests/test_onnxvoice_boundary.py
++++ b/tests/test_onnxvoice_boundary.py
+@@ -46,12 +46,15 @@ def test_backend_forwards_cache_dir_to_managed_install(
+     backend._model_artifacts = None
+     backend._voices_path = None
+     backend._cache_dir = tmp_path
++    backend._refresh_model_assets = True
+     backend._asset_progress = None
+
+     with pytest.raises(InstallReached):
+         backend._init_kokoro_locked()
+
+     assert calls[0]["cache_dir"] == tmp_path
++    assert calls[0]["refresh"] is True
++    assert calls[0]["force"] is True
+     with pytest.raises(ConfigurationError, match="Not a Kokoro"):
+         boundary.normalize_kokoro_ref("piper:en_US")
+
+@@ -149,7 +152,7 @@ def test_resolve_maps_installation_metadata(
+             assert ref == "kokoro:v1.0"
+             assert kwargs == {
+                 "quality": "fp32",
+-                "distribution": "github-model-files-v1.0-timestamped-r4",
++                "distribution": None,
+             }
+             return installation
+
+@@ -489,11 +492,8 @@ def test_summarize_inference_is_json_safe() -> None:
+     assert outputs == {"duration": {"shape": [1, 4], "dtype": "int64", "count": 4}}
+
+
+-def test_onnxvoice_distribution_for_maps_github_variants() -> None:
+-    assert (
+-        boundary.onnxvoice_distribution_for(source="github", variant="v1.0")
+-        == "github-model-files-v1.0-timestamped-r4"
+-    )
++def test_onnxvoice_distribution_for_defers_versioned_v1_release_but_maps_others() -> None:
++    assert boundary.onnxvoice_distribution_for(source="github", variant="v1.0") is None
+     assert (
+         boundary.onnxvoice_distribution_for(source="github", variant="v1.1-zh")
+         == "github-model-files-v1.1"
+diff --git a/tests/test_packaging_metadata.py b/tests/test_packaging_metadata.py
+index b47ce71..a4dcaa4 100644
+--- a/tests/test_packaging_metadata.py
++++ b/tests/test_packaging_metadata.py
+@@ -81,6 +81,14 @@ def test_provider_extras_do_not_install_every_runtime_distribution() -> None:
+     )
+
+
++def test_inno_extra_installs_onnxvoice_optional_dependencies() -> None:
++    optional = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
++        "optional-dependencies"
++    ]
++
++    assert optional["inno"] == ["onnxvoice[inno]>=0.2.18,<0.3"]
++
++
+ def test_akinvox_german_frontend_job_pins_espeak_ng_151() -> None:
+     workflow = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+
+diff --git a/tests/test_request_renderer.py b/tests/test_request_renderer.py
+index dcbaf43..1e02230 100644
+--- a/tests/test_request_renderer.py
++++ b/tests/test_request_renderer.py
+@@ -296,7 +296,9 @@ def test_raw_policy_rejects_postprocess_mutation(mutation: str, message: str) ->
+         _render_audio_with_policy(backend, AudioOutputPolicy.RAW)
+
+
+-def test_backend_factory_forwards_cache_dir(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
++def test_backend_factory_forwards_cache_and_refresh_options(
++    monkeypatch: pytest.MonkeyPatch, tmp_path
++) -> None:
+     import pykokoro.onnx_backend as onnx_backend
+
+     captured: dict[str, Any] = {}
+@@ -308,9 +310,13 @@ def test_backend_factory_forwards_cache_dir(monkeypatch: pytest.MonkeyPatch, tmp
+     monkeypatch.setattr(onnx_backend, "Kokoro", Backend)
+     renderer = OnnxRequestRenderer(FakeG2PAdapter())
+
+-    renderer._create_backend(_config(cache_dir=tmp_path))
++    renderer._create_backend(_config(cache_dir=tmp_path, refresh_model_assets=True))
+
+     assert captured["cache_dir"] == tmp_path
++    assert captured["refresh_model_assets"] is True
++    assert renderer._backend_configuration_key(_config()) != renderer._backend_configuration_key(
++        _config(refresh_model_assets=True)
++    )
+
+
+ def test_renderer_keeps_one_request_independent_and_rebases_timings() -> None:
+diff --git a/tests/test_voice_enroller_discovery.py b/tests/test_voice_enroller_discovery.py
+index 6d1e7d5..22387d5 100644
+--- a/tests/test_voice_enroller_discovery.py
++++ b/tests/test_voice_enroller_discovery.py
+@@ -19,12 +19,19 @@ class RegistryClientStub:
+ def test_discovery_exposes_voice_enroller_capabilities(monkeypatch) -> None:
+     enroller = {
+         "id": "inno-v0.2",
+-        "kind": "zero-shot-tuner",
++        "kind": "kokoro-voicepack-tuner",
++        "input": "reference-audio",
+         "transcript_required": False,
+         "min_seconds": 3.0,
++        "recommended_seconds": 5.0,
+         "max_seconds": 30.0,
+-        "recommended_seconds": 10.0,
+-        "output_format": "kokoro-voicepack-v1",
++        "output": {
++            "format": "kokoro-voicepack-v1",
++            "shape": [510, 1, 256],
++            "dtype": "float32",
++        },
++        "model_component": "inno_voicepack",
++        "metadata_component": "inno_tuner",
+     }
+     registry = ModelRegistry(
+         {
+@@ -65,11 +72,11 @@ def test_discovery_exposes_voice_enroller_capabilities(monkeypatch) -> None:
+     assert inno_model.voice_enrollers == (
+         VoiceEnrollerSpec(
+             id="inno-v0.2",
+-            kind="zero-shot-tuner",
++            kind="kokoro-voicepack-tuner",
+             transcript_required=False,
+             min_seconds=3.0,
+             max_seconds=30.0,
+-            recommended_seconds=10.0,
++            recommended_seconds=5.0,
+             output_format="kokoro-voicepack-v1",
+         ),
+     )
+@@ -82,12 +89,19 @@ def test_discovery_exposes_voice_enroller_capabilities(monkeypatch) -> None:
+ def test_inno_model_resolution_defaults_to_v1_and_checks_capability() -> None:
+     enroller = {
+         "id": "inno-v0.2",
+-        "kind": "zero-shot-tuner",
++        "kind": "kokoro-voicepack-tuner",
++        "input": "reference-audio",
+         "transcript_required": False,
+         "min_seconds": 3.0,
++        "recommended_seconds": 5.0,
+         "max_seconds": 30.0,
+-        "recommended_seconds": 10.0,
+-        "output_format": "kokoro-voicepack-v1",
++        "output": {
++            "format": "kokoro-voicepack-v1",
++            "shape": [510, 1, 256],
++            "dtype": "float32",
++        },
++        "model_component": "inno_voicepack",
++        "metadata_component": "inno_tuner",
+     }
+     registry = ModelRegistry(
+         {
+diff --git a/tests/test_voice_pack.py b/tests/test_voice_pack.py
+index b3991db..211caad 100644
+--- a/tests/test_voice_pack.py
++++ b/tests/test_voice_pack.py
+@@ -2,6 +2,7 @@ from __future__ import annotations
+
+ import json
+ from pathlib import Path
++from types import MappingProxyType
+
+ import numpy as np
+ import pytest
+@@ -33,6 +34,20 @@ def test_voice_pack_copies_read_only_data_and_fingerprints_metadata() -> None:
+     )
+
+
++def test_voice_pack_accepts_recursively_immutable_metadata() -> None:
++    metadata = MappingProxyType(
++        {
++            "enroller": MappingProxyType({"id": "inno-v0.2"}),
++            "blend_names": ("pack-a", "pack-b"),
++        }
++    )
++
++    pack = KokoroVoicePack.from_array(make_data(), metadata=metadata)
++
++    assert pack.metadata["enroller"]["id"] == "inno-v0.2"
++    assert pack.metadata["blend_names"] == ("pack-a", "pack-b")
++
++
+ def test_voice_pack_accepts_float16_and_from_array_canonicalizes_to_float32() -> None:
+     pack = KokoroVoicePack(make_data(np.dtype(np.float16)))
+     generated = KokoroVoicePack.from_array(make_data(np.dtype(np.float16)), engine="inno-v0.2")

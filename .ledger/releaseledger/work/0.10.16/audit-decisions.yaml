@@ -1,0 +1,50 @@
+rows:
+  - sha: 6880228d3466598e0c31b5a0bbfd8111b349c81f
+    inspected: true
+    inspected_paths:
+      - docs/sentence_ending_context.md
+      - pykokoro/short_sentence_handler.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_short_sentence_handler.py
+    observed_behavior:
+      Reconciles timing whitespace for split possessives and multiple silent closing
+      parentheses when alignment is unambiguous.
+    public_impact: public
+    decision: accepted
+    target_entry_key: null
+    target_entry_id: null
+    notes: ""
+    stale: false
+  - sha: 67de514eecbac9921d1ca95cb4ce21f7f8946a78
+    inspected: true
+    inspected_paths:
+      - README.md
+      - docs/basic_usage.md
+      - docs/examples.md
+      - docs/reference_voice.md
+      - examples/README.md
+      - examples/inno_tuner.py
+      - examples/run_all.py
+      - pykokoro/_onnxvoice.py
+      - pykokoro/model_registry.py
+      - pykokoro/onnx_backend.py
+      - pykokoro/request_renderer.py
+      - pykokoro/synthesis_config.py
+      - pykokoro/voice_pack.py
+      - pyproject.toml
+      - tests/test_example_runner.py
+      - tests/test_new_examples.py
+      - tests/test_onnxvoice_boundary.py
+      - tests/test_packaging_metadata.py
+      - tests/test_request_renderer.py
+      - tests/test_voice_enroller_discovery.py
+      - tests/test_voice_pack.py
+    observed_behavior:
+      Adds Inno runtime extra and example, refreshable managed assets, catalog-based
+      v1.0 resolution, and nested metadata handling.
+    public_impact: public
+    decision: accepted
+    target_entry_key: null
+    target_entry_id: null
+    notes: ""
+    stale: false

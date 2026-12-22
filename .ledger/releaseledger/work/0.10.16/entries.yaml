@@ -1,0 +1,65 @@
+schema: releaseledger.entry-batch.v1
+operation: create
+schema_version: 1
+object_type: release_entry_batch
+release_version: 0.10.16
+git_base_ref: 4edeee8f483193ba3504d216c5ad13d723079d55
+git_base_sha: 4edeee8f483193ba3504d216c5ad13d723079d55
+git_head_ref: 67de514eecbac9921d1ca95cb4ce21f7f8946a78
+git_head_sha: 67de514eecbac9921d1ca95cb4ce21f7f8946a78
+git_object_format: sha1
+include_merges: nontrivial
+entries:
+  - kind: fixed
+    summary:
+      Fixed sentence-ending context timing alignment for split possessives and multiple
+      silent closing parentheses
+    status: accepted
+    source_refs:
+      - git:6880228d3466598e0c31b5a0bbfd8111b349c81f
+    paths:
+      - docs/sentence_ending_context.md
+      - pykokoro/short_sentence_handler.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_short_sentence_handler.py
+    sources:
+      - git:6880228d3466598e0c31b5a0bbfd8111b349c81f
+    prs: []
+    issues: []
+    contributors:
+      - "@holgern"
+  - kind: added
+    summary:
+      Added the Inno optional dependency and a voice enrollment example, with model
+      asset refresh support
+    status: accepted
+    source_refs:
+      - git:67de514eecbac9921d1ca95cb4ce21f7f8946a78
+    paths:
+      - README.md
+      - docs/basic_usage.md
+      - docs/examples.md
+      - docs/reference_voice.md
+      - examples/README.md
+      - examples/inno_tuner.py
+      - examples/run_all.py
+      - pykokoro/_onnxvoice.py
+      - pykokoro/model_registry.py
+      - pykokoro/onnx_backend.py
+      - pykokoro/request_renderer.py
+      - pykokoro/synthesis_config.py
+      - pykokoro/voice_pack.py
+      - pyproject.toml
+      - tests/test_example_runner.py
+      - tests/test_new_examples.py
+      - tests/test_onnxvoice_boundary.py
+      - tests/test_packaging_metadata.py
+      - tests/test_request_renderer.py
+      - tests/test_voice_enroller_discovery.py
+      - tests/test_voice_pack.py
+    sources:
+      - git:67de514eecbac9921d1ca95cb4ce21f7f8946a78
+    prs: []
+    issues: []
+    contributors:
+      - "@holgern"

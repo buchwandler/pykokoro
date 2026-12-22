@@ -1,0 +1,101 @@
+schema_version: 1
+object_type: commit_audit_sheet
+versioning:
+  schema_version: 1
+  revision: 3
+release_version: 0.10.16
+git_base_ref: v0.10.15
+git_base_sha: 4edeee8f483193ba3504d216c5ad13d723079d55
+git_head_ref: HEAD
+git_head_sha: 67de514eecbac9921d1ca95cb4ce21f7f8946a78
+git_range: 4edeee8f483193ba3504d216c5ad13d723079d55..67de514eecbac9921d1ca95cb4ce21f7f8946a78
+commit_count: 2
+rows:
+  - sha: 6880228d3466598e0c31b5a0bbfd8111b349c81f
+    source_ref: git:6880228d3466598e0c31b5a0bbfd8111b349c81f
+    short_sha: "6880228"
+    changed_paths:
+      - docs/sentence_ending_context.md
+      - pykokoro/short_sentence_handler.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_short_sentence_handler.py
+    stats:
+      files_changed: 4
+      insertions: 638
+      deletions: 36
+    inspected: true
+    inspected_paths:
+      - docs/sentence_ending_context.md
+      - pykokoro/short_sentence_handler.py
+      - tests/test_audio_generator_performance.py
+      - tests/test_short_sentence_handler.py
+    observed_behavior:
+      Reconciles timing whitespace for split possessives and multiple silent closing
+      parentheses when alignment is unambiguous.
+    public_impact: public
+    decision: accepted
+    stale: false
+    evidence_subject: "fix: short sentence handler edge cases"
+    target_entry_id: entry-0001
+    notes: ""
+  - sha: 67de514eecbac9921d1ca95cb4ce21f7f8946a78
+    source_ref: git:67de514eecbac9921d1ca95cb4ce21f7f8946a78
+    short_sha: 67de514
+    changed_paths:
+      - README.md
+      - docs/basic_usage.md
+      - docs/examples.md
+      - docs/reference_voice.md
+      - examples/README.md
+      - examples/inno_tuner.py
+      - examples/run_all.py
+      - pykokoro/_onnxvoice.py
+      - pykokoro/model_registry.py
+      - pykokoro/onnx_backend.py
+      - pykokoro/request_renderer.py
+      - pykokoro/synthesis_config.py
+      - pykokoro/voice_pack.py
+      - pyproject.toml
+      - tests/test_example_runner.py
+      - tests/test_new_examples.py
+      - tests/test_onnxvoice_boundary.py
+      - tests/test_packaging_metadata.py
+      - tests/test_request_renderer.py
+      - tests/test_voice_enroller_discovery.py
+      - tests/test_voice_pack.py
+    stats:
+      files_changed: 21
+      insertions: 268
+      deletions: 33
+    inspected: true
+    inspected_paths:
+      - README.md
+      - docs/basic_usage.md
+      - docs/examples.md
+      - docs/reference_voice.md
+      - examples/README.md
+      - examples/inno_tuner.py
+      - examples/run_all.py
+      - pykokoro/_onnxvoice.py
+      - pykokoro/model_registry.py
+      - pykokoro/onnx_backend.py
+      - pykokoro/request_renderer.py
+      - pykokoro/synthesis_config.py
+      - pykokoro/voice_pack.py
+      - pyproject.toml
+      - tests/test_example_runner.py
+      - tests/test_new_examples.py
+      - tests/test_onnxvoice_boundary.py
+      - tests/test_packaging_metadata.py
+      - tests/test_request_renderer.py
+      - tests/test_voice_enroller_discovery.py
+      - tests/test_voice_pack.py
+    observed_behavior:
+      Adds Inno runtime extra and example, refreshable managed assets, catalog-based
+      v1.0 resolution, and nested metadata handling.
+    public_impact: public
+    decision: accepted
+    stale: false
+    evidence_subject: "feat: inno voice enrollment"
+    target_entry_id: entry-0002
+    notes: ""

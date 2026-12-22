@@ -1,0 +1,61 @@
+{
+  "candidate_count": 2,
+  "candidates": [
+    {
+      "additions": 638,
+      "deletions": 36,
+      "patch_file": "6880228d3466598e0c31b5a0bbfd8111b349c81f.patch",
+      "patch_sha256": "0504ac0d9f35211ff7a935cabcbdd7c160779018da620606a2e38891337069d0",
+      "paths": [
+        "docs/sentence_ending_context.md",
+        "pykokoro/short_sentence_handler.py",
+        "tests/test_audio_generator_performance.py",
+        "tests/test_short_sentence_handler.py"
+      ],
+      "sha": "6880228d3466598e0c31b5a0bbfd8111b349c81f",
+      "short_sha": "6880228",
+      "source_ref": "git:6880228d3466598e0c31b5a0bbfd8111b349c81f"
+    },
+    {
+      "additions": 268,
+      "deletions": 33,
+      "patch_file": "67de514eecbac9921d1ca95cb4ce21f7f8946a78.patch",
+      "patch_sha256": "587a429df6a50a4b6e2b9a1e8145239ef0bbe1395e7bb3f8dec1ccc0ec0fc49c",
+      "paths": [
+        "README.md",
+        "docs/basic_usage.md",
+        "docs/examples.md",
+        "docs/reference_voice.md",
+        "examples/README.md",
+        "examples/inno_tuner.py",
+        "examples/run_all.py",
+        "pykokoro/_onnxvoice.py",
+        "pykokoro/model_registry.py",
+        "pykokoro/onnx_backend.py",
+        "pykokoro/request_renderer.py",
+        "pykokoro/synthesis_config.py",
+        "pykokoro/voice_pack.py",
+        "pyproject.toml",
+        "tests/test_example_runner.py",
+        "tests/test_new_examples.py",
+        "tests/test_onnxvoice_boundary.py",
+        "tests/test_packaging_metadata.py",
+        "tests/test_request_renderer.py",
+        "tests/test_voice_enroller_discovery.py",
+        "tests/test_voice_pack.py"
+      ],
+      "sha": "67de514eecbac9921d1ca95cb4ce21f7f8946a78",
+      "short_sha": "67de514",
+      "source_ref": "git:67de514eecbac9921d1ca95cb4ce21f7f8946a78"
+    }
+  ],
+  "git_base_ref": "4edeee8f483193ba3504d216c5ad13d723079d55",
+  "git_base_sha": "4edeee8f483193ba3504d216c5ad13d723079d55",
+  "git_head_ref": "67de514eecbac9921d1ca95cb4ce21f7f8946a78",
+  "git_head_sha": "67de514eecbac9921d1ca95cb4ce21f7f8946a78",
+  "git_object_format": "sha1",
+  "include_merges": "nontrivial",
+  "object_type": "git_evidence_manifest",
+  "release_version": "0.10.16",
+  "schema_version": 1
+}

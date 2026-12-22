@@ -1,0 +1,784 @@
+ docs/sentence_ending_context.md           |  28 +--
+ pykokoro/short_sentence_handler.py        | 204 ++++++++++++++++--
+ tests/test_audio_generator_performance.py |  98 +++++++++
+ tests/test_short_sentence_handler.py      | 344 +++++++++++++++++++++++++++++-
+ 4 files changed, 638 insertions(+), 36 deletions(-)
+
+diff --git a/docs/sentence_ending_context.md b/docs/sentence_ending_context.md
+index ccd2ffc..927acd7 100644
+--- a/docs/sentence_ending_context.md
++++ b/docs/sentence_ending_context.md
+@@ -49,20 +49,20 @@ inference, an unsafe crop triggers a body-only rerender with the same configured
+ It never truncates the contextual token sequence or returns the full synthetic
+ continuation as a successful crop. Normal ONNX inference errors still surface as errors.
+
+-Timing-position reconciliation is intentionally narrow. When a token for a closing
+-parenthesis has no phonemes but reports one space, PyKokoro removes that space from the
+-timing span only if tokenizing the full phoneme string produces the exact returned model
+-IDs, all token character spans match the prepared context text in order, and exactly one
+-candidate makes the token spans match those IDs. Matching totals alone are not
+-sufficient. Ambiguous candidates, invalid boundaries, or any other ID mismatch remain
+-unresolved and retain the existing body-only fallback. The correction validates
+-model-position accounting only; it does not prove that the target speech is complete or
+-that a crop is acoustically safe. Body-only fallback is not a guarantee of complete or
+-perceptually correct speech. A successful crop keeps target word timings within the
+-cropped sample range and rebases their sample offsets.
+-`AudioOutputPolicy.PRESERVE_SILENCE` remains compatible: the semantic context crop still
+-runs, while generic silence trimming remains disabled. `RAW` is excluded so raw sample
+-identity is unchanged.
++Timing-position reconciliation is intentionally narrow. Empty closing-parenthesis
++whitespace and split possessive `’s` gaps are adjusted only when the exact returned
++model IDs, valid source offsets, and a unique per-token mapping establish the boundary.
++A parenthesis candidate must correspond to a literal following source space. A
++possessive gap is considered only after an adjacent apostrophe and only when exactly one
++ASCII space occurs between `s` and the next token. Ambiguous, invalid, mixed
++surplus/missing, or other ID mismatches retain the existing body-only fallback. Matching
++totals alone are not sufficient. Reconciliation validates model-position accounting
++only; it does not prove that the target speech is complete or that a crop is
++acoustically safe. Body-only fallback is not a guarantee of complete or perceptually
++correct speech. A successful crop keeps target word timings within the cropped sample
++range and rebases their sample offsets. `AudioOutputPolicy.PRESERVE_SILENCE` remains
++compatible: the semantic context crop still runs, while generic silence trimming remains
++disabled. `RAW` is excluded so raw sample identity is unchanged.
+
+ Context can change target prosody and costs an extra inference. Model timings are
+ estimates, not proof that a final consonant survived or that continuation is inaudible.
+diff --git a/pykokoro/short_sentence_handler.py b/pykokoro/short_sentence_handler.py
+index e74c6b6..8c8dd22 100644
+--- a/pykokoro/short_sentence_handler.py
++++ b/pykokoro/short_sentence_handler.py
+@@ -1148,6 +1148,14 @@ def _build_timing_tokens(
+         and full_phonemes is not None
+         and full_token_ids is not None
+     ):
++        _reconcile_split_possessive_whitespace(
++            raw_tokens,
++            timing_tokens,
++            phrase_text=phrase_text,
++            full_phonemes=full_phonemes,
++            full_token_ids=full_token_ids,
++            tokenize=tokenize,
++        )
+         _reconcile_empty_parenthesis_whitespace(
+             raw_tokens,
+             timing_tokens,
+@@ -1159,6 +1167,160 @@ def _build_timing_tokens(
+     return timing_tokens
+
+
++def _reconcile_split_possessive_whitespace(
++    raw_tokens: list[object],
++    timing_tokens: list[dict[str, object]],
++    *,
++    phrase_text: str,
++    full_phonemes: str,
++    full_token_ids: Sequence[int],
++    tokenize: Callable[[str], list[int]],
++) -> None:
++    if tokenize(full_phonemes) != list(full_token_ids) or len(raw_tokens) != len(timing_tokens):
++        return
++    space_ids = tokenize(" ")
++    if len(space_ids) != 1:
++        return
++
++    token_details: list[tuple[str, int, int, str, str, list[int]]] = []
++    previous_end = 0
++    for index, token in enumerate(raw_tokens):
++        text = _token_attr(token, "text")
++        char_start = _token_attr(token, "char_start")
++        char_end = _token_attr(token, "char_end")
++        if (
++            not isinstance(text, str)
++            or not isinstance(char_start, int)
++            or isinstance(char_start, bool)
++            or not isinstance(char_end, int)
++            or isinstance(char_end, bool)
++            or char_start < previous_end
++            or char_end < char_start
++            or char_end > len(phrase_text)
++            or phrase_text[char_start:char_end] != text
++        ):
++            return
++        previous_end = char_end
++        phonemes = str(_token_attr(token, "phonemes") or _token_attr(token, "phoneme") or "")
++        whitespace = str(_token_attr(token, "whitespace") or "")
++        speech_ids = tokenize(phonemes)
++        span_ids = tokenize(phonemes + whitespace)
++        timing_token = timing_tokens[index]
++        if timing_token.get("model_token_count") != len(speech_ids) or timing_token.get(
++            "model_span_token_count"
++        ) != len(span_ids):
++            return
++        token_details.append((text, char_start, char_end, phonemes, whitespace, span_ids))
++
++    candidate_token_indices: set[int] = set()
++    for index in range(1, len(token_details) - 1):
++        previous = token_details[index - 1]
++        current = token_details[index]
++        following = token_details[index + 1]
++        if (
++            previous[0] in {"'", "’"}
++            and previous[2] == current[1]
++            and current[0] == "s"
++            and current[3]
++            and not current[4]
++            and phrase_text[current[2] : following[1]] == " "
++            and tokenize(current[3] + " ") == tokenize(current[3]) + space_ids
++        ):
++            candidate_token_indices.add(index)
++    if not candidate_token_indices:
++        return
++
++    actual_ids: list[int] = []
++    candidate_positions: dict[int, int] = {}
++    for index, token in enumerate(token_details):
++        actual_ids.extend(token[5])
++        if index in candidate_token_indices:
++            position = len(actual_ids)
++            if position in candidate_positions:
++                return
++            candidate_positions[position] = index
++            actual_ids.extend(space_ids)
++    skipped_positions = _unique_optional_position_deletions(
++        actual_ids,
++        list(full_token_ids),
++        set(candidate_positions),
++    )
++    if skipped_positions is None:
++        return
++
++    token_updates: list[tuple[int, int]] = []
++    for position, token_index in candidate_positions.items():
++        if position in skipped_positions:
++            continue
++        token = timing_tokens[token_index]
++        span_count = token.get("model_span_token_count")
++        phonemes = token_details[token_index][3]
++        expanded_span_count = len(tokenize(phonemes + " "))
++        if (
++            token.get("whitespace") != ""
++            or not isinstance(span_count, int)
++            or isinstance(span_count, bool)
++            or span_count != len(token_details[token_index][5])
++            or expanded_span_count != span_count + len(space_ids)
++        ):
++            return
++        token_updates.append((token_index, expanded_span_count))
++    for token_index, span_count in token_updates:
++        timing_tokens[token_index]["whitespace"] = " "
++        timing_tokens[token_index]["model_span_token_count"] = span_count
++
++
++def _unique_optional_position_deletions(
++    actual_ids: list[int],
++    expected_ids: list[int],
++    optional_positions: set[int],
++) -> set[int] | None:
++    ways = [bytearray(len(expected_ids) + 1) for _ in range(len(actual_ids) + 1)]
++    ways[0][0] = 1
++    for actual_index, token_id in enumerate(actual_ids):
++        for expected_index, path_count in enumerate(ways[actual_index]):
++            if not path_count:
++                continue
++            if actual_index in optional_positions:
++                ways[actual_index + 1][expected_index] = min(
++                    2,
++                    ways[actual_index + 1][expected_index] + path_count,
++                )
++            if expected_index < len(expected_ids) and token_id == expected_ids[expected_index]:
++                ways[actual_index + 1][expected_index + 1] = min(
++                    2,
++                    ways[actual_index + 1][expected_index + 1] + path_count,
++                )
++    if ways[-1][-1] != 1:
++        return None
++
++    removed_positions: set[int] = set()
++    actual_index = len(actual_ids)
++    expected_index = len(expected_ids)
++    while actual_index:
++        if ways[actual_index][expected_index] != 1:
++            return None
++        match_possible = (
++            expected_index > 0
++            and actual_ids[actual_index - 1] == expected_ids[expected_index - 1]
++            and ways[actual_index - 1][expected_index - 1] == 1
++        )
++        skip_possible = (
++            actual_index - 1 in optional_positions and ways[actual_index - 1][expected_index] == 1
++        )
++        if match_possible == skip_possible:
++            return None
++        if skip_possible:
++            removed_positions.add(actual_index - 1)
++            actual_index -= 1
++        else:
++            actual_index -= 1
++            expected_index -= 1
++    if expected_index != 0:
++        return None
++    return removed_positions
++
++
+ def _reconcile_empty_parenthesis_whitespace(
+     raw_tokens: list[object],
+     timing_tokens: list[dict[str, object]],
+@@ -1173,8 +1335,8 @@ def _reconcile_empty_parenthesis_whitespace(
+     if encoded_full != expected_ids or len(raw_tokens) != len(timing_tokens):
+         return
+     span_ids: list[list[int]] = []
+-    speech_ids: list[list[int]] = []
+-    candidates: list[int] = []
++    candidate_positions: dict[int, int] = {}
++    span_position = 0
+     previous_end = 0
+     for index, token in enumerate(raw_tokens):
+         raw_text = _token_attr(token, "text")
+@@ -1202,7 +1364,6 @@ def _reconcile_empty_parenthesis_whitespace(
+             "model_span_token_count"
+         ) != len(token_span_ids):
+             return
+-        speech_ids.append(token_speech_ids)
+         span_ids.append(token_span_ids)
+         if (
+             raw_text == ")"
+@@ -1210,20 +1371,31 @@ def _reconcile_empty_parenthesis_whitespace(
+             and whitespace == " "
+             and not token_speech_ids
+             and len(token_span_ids) == 1
++            and phrase_text[char_end : char_end + len(whitespace)] == whitespace
+         ):
+-            candidates.append(index)
+-    matches: list[int] = []
+-    for candidate in candidates:
+-        candidate_ids = [
+-            token_id
+-            for token_index, piece in enumerate(span_ids)
+-            for token_id in (speech_ids[token_index] if token_index == candidate else piece)
+-        ]
+-        if candidate_ids == expected_ids:
+-            matches.append(candidate)
+-    if len(matches) == 1:
+-        index = matches[0]
+-        timing_tokens[index]["model_span_token_count"] = len(speech_ids[index])
++            candidate_positions[span_position] = index
++        span_position += len(token_span_ids)
++    if not candidate_positions:
++        return
++
++    actual_ids = [token_id for token_ids in span_ids for token_id in token_ids]
++    removed_positions = _unique_optional_position_deletions(
++        actual_ids,
++        expected_ids,
++        set(candidate_positions),
++    )
++    if removed_positions is None:
++        return
++    for position in removed_positions:
++        token_index = candidate_positions.get(position)
++        if token_index is None:
++            return
++        span_count = timing_tokens[token_index].get("model_span_token_count")
++        if not isinstance(span_count, int) or isinstance(span_count, bool) or span_count != 1:
++            return
++    for position in removed_positions:
++        token_index = candidate_positions[position]
++        timing_tokens[token_index]["model_span_token_count"] = 0
+
+
+ def _token_attr(token: object, name: str) -> object:
+diff --git a/tests/test_audio_generator_performance.py b/tests/test_audio_generator_performance.py
+index 7e6fb69..b323b54 100644
+--- a/tests/test_audio_generator_performance.py
++++ b/tests/test_audio_generator_performance.py
+@@ -671,6 +671,104 @@ def test_sentence_ending_context_cuts_within_timed_target_boundaries() -> None:
+     assert trace.counters.get("sentence_ending_context_body_only_fallback", 0) == 0
+
+
++def test_sentence_ending_context_reconciled_parenthesis_cuts_target_only() -> None:
++    segment = PhonemeSegment(
++        id="ending:reconciled-parenthesis",
++        segment_id="ending",
++        phoneme_id=0,
++        text="Wait) .",
++        phonemes="body-phonemes",
++        tokens=[9],
++        lang="en-us",
++        char_start=0,
++        char_end=7,
++    )
++    full_phonemes = "wˈAt. ðˌə"
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    def context_phonemizer(text: str, language: str) -> SimpleNamespace:
++        assert text == "Wait) . The"
++        assert language == "en-us"
++        return SimpleNamespace(
++            phonemes=full_phonemes,
++            token_ids=tokenize(full_phonemes),
++            tokens=(
++                SimpleNamespace(
++                    text="Wait",
++                    char_start=0,
++                    char_end=4,
++                    meta={"phonemes": "wˈAt", "whitespace": ""},
++                ),
++                SimpleNamespace(
++                    text=")",
++                    char_start=4,
++                    char_end=5,
++                    meta={"phonemes": "", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text=".",
++                    char_start=6,
++                    char_end=7,
++                    meta={"phonemes": ".", "whitespace": " "},
++                ),
++                SimpleNamespace(
++                    text="The",
++                    char_start=8,
++                    char_end=11,
++                    meta={"phonemes": "ðˌə", "whitespace": ""},
++                ),
++            ),
++        )
++
++    context_phonemes, context_tokens, timing_tokens = phonemize_short_sentence_phrase(
++        segment,
++        "{segment} The",
++        context_phonemizer=context_phonemizer,
++        tokenize=tokenize,
++    )
++    metadata = {
++        "kind": "sentence-ending-context",
++        "context_status": "ready",
++        "generated_token_count": len(context_tokens),
++        "timing_tokens": timing_tokens,
++        "fallback_phonemes": "body-phonemes",
++        "fallback_tokens": [9],
++    }
++    segment.phonemes = context_phonemes
++    segment.tokens = context_tokens
++    segment.engine_metadata = {_SENTENCE_ENDING_CONTEXT_META_KEY: metadata}
++
++    class SmoothContextSession(_ContextSession):
++        def infer(self, token_ids, *, style, speed, seed=None, language=None):
++            result = super().infer(
++                token_ids, style=style, speed=speed, seed=seed, language=language
++            )
++            return SimpleNamespace(audio=np.zeros_like(result.audio), timings=result.timings)
++
++    session = SmoothContextSession([(4000, [0.0, *([1.0] * len(context_tokens)), 0.0])])
++    generator = AudioGenerator(session, _Tokenizer(), inference_cache_enabled=False)
++    trace = Trace()
++
++    result = generator._generate_raw_audio_segments(
++        [segment], np.zeros((2, 256), dtype=np.float32), 1.0, trace
++    )
++
++    audio = result[0].raw_audio
++    assert audio is not None
++    assert 0 < audio.size < 4000
++    assert session.calls == [(context_tokens, "en-us")]
++    assert metadata["timing_alignment_complete"] is True
++    assert metadata["timing_model_position_count"] == len(context_tokens)
++    assert metadata["timestamp_join_complete"] is True
++    assert metadata["cut_applied"] is True
++    assert trace.counters.get("sentence_ending_context_body_only_fallback", 0) == 0
++    assert [
++        (timing.text, timing.char_start, timing.char_end) for timing in result[0].word_timings
++    ] == [("Wait", 0, 4)]
++
++
+ def test_sentence_ending_context_crop_preserves_terminal_audio_only() -> None:
+     class MarkedSession(_ContextSession):
+         def infer(self, token_ids, *, style, speed, seed=None, language=None):
+diff --git a/tests/test_short_sentence_handler.py b/tests/test_short_sentence_handler.py
+index accf298..8f13c34 100644
+--- a/tests/test_short_sentence_handler.py
++++ b/tests/test_short_sentence_handler.py
+@@ -8,6 +8,7 @@ from pykokoro.short_sentence_handler import (
+     PhraseResolveMode,
+     RandomizedPhraseResolveMode,
+     ShortSentenceConfig,
++    _build_timing_tokens,
+     _phrase_choices,
+     _select_phrase_template,
+     _terminal_form,
+@@ -394,14 +395,14 @@ def test_invalid_parenthesis_character_boundary_keeps_unreconciled_geometry() ->
+
+
+ def test_ambiguous_empty_parenthesis_whitespace_keeps_unreconciled_geometry() -> None:
+-    segment = make_segment("))", "")
++    segment = make_segment(") )", "")
+     phoneme_text = " ðˌə"
+
+     def tokenize(value: str) -> list[int]:
+         return [ord(character) for character in value]
+
+     def context_phonemizer(text: str, language: str) -> SimpleNamespace:
+-        assert text == ")) The"
++        assert text == ") ) The"
+         assert language == "en-us"
+         return SimpleNamespace(
+             phonemes=phoneme_text,
+@@ -415,14 +416,14 @@ def test_ambiguous_empty_parenthesis_whitespace_keeps_unreconciled_geometry() ->
+                 ),
+                 SimpleNamespace(
+                     text=")",
+-                    char_start=1,
+-                    char_end=2,
++                    char_start=2,
++                    char_end=3,
+                     meta={"phonemes": "", "whitespace": " "},
+                 ),
+                 SimpleNamespace(
+                     text="The",
+-                    char_start=3,
+-                    char_end=6,
++                    char_start=4,
++                    char_end=7,
+                     meta={"phonemes": "ðˌə", "whitespace": ""},
+                 ),
+             ),
+@@ -439,6 +440,337 @@ def test_ambiguous_empty_parenthesis_whitespace_keeps_unreconciled_geometry() ->
+     assert sum(token["model_span_token_count"] for token in timing_tokens) == len(tokens) + 1
+
+
++@pytest.mark.parametrize(
++    ("request_id", "model_position_count", "closing_parentheses"),
++    [
++        pytest.param(
++            "sha256:457b896f84a823467d7ee36806ed9db21f9936f7232093d7a4c78d6259c35d3a",
++            203,
++            2,
++            id="chapter-5-segment-53",
++        ),
++        pytest.param(
++            "sha256:17853b2ef8770b18c43a96dcf9f6f5db1dce5de337b58f36d20e634dfabc297b",
++            140,
++            2,
++            id="chapter-5-segment-138",
++        ),
++        pytest.param(
++            "sha256:15ee21cae558e7409dcf28d505204ed27c9fe39893def1e094955d28b594828d",
++            87,
++            2,
++            id="chapter-7-segment-4",
++        ),
++        pytest.param(
++            "sha256:4f9f0fafbdac68724b83a032043a3d5d65e3de0abdaa0f71dcef05a7cee57c6a",
++            280,
++            3,
++            id="chapter-7-segment-142",
++        ),
++        pytest.param(
++            "sha256:297e5727d1ec51eea88e9503f240ce4d25c00fb14ca01f5f262a5d7d59c700e7",
++            320,
++            2,
++            id="chapter-7-segment-144",
++        ),
++    ],
++)
++def test_reported_murderbot_parenthesis_mismatches_reproduce_position_geometry(
++    request_id: str,
++    model_position_count: int,
++    closing_parentheses: int,
++) -> None:
++    """Reproduce observed model counts with compact local token metadata fixtures."""
++    source_text = "base" + ") " * closing_parentheses
++    full_phonemes = "a" * model_position_count
++    raw_tokens = [
++        SimpleNamespace(
++            text="base",
++            char_start=0,
++            char_end=4,
++            meta={"phonemes": full_phonemes, "whitespace": ""},
++        )
++    ]
++    raw_tokens.extend(
++        SimpleNamespace(
++            text=")",
++            char_start=4 + 2 * index,
++            char_end=5 + 2 * index,
++            meta={"phonemes": "", "whitespace": " "},
++        )
++        for index in range(closing_parentheses)
++    )
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    timing_tokens = _build_timing_tokens(
++        raw_tokens,
++        segment_start=0,
++        segment_end=len(source_text),
++        tokenize=tokenize,
++        phrase_text=source_text,
++        full_phonemes=full_phonemes,
++        full_token_ids=tokenize(full_phonemes),
++    )
++
++    candidate_indices = [index for index, token in enumerate(timing_tokens) if token["text"] == ")"]
++    assert len(candidate_indices) == closing_parentheses, request_id
++    assert sum(token["model_span_token_count"] for token in timing_tokens) == model_position_count
++    assert all(timing_tokens[index]["model_span_token_count"] == 0 for index in candidate_indices)
++    for candidate_index in candidate_indices:
++        reconstructed_ids = [
++            token_id
++            for index, token in enumerate(timing_tokens)
++            for token_id in tokenize(
++                str(token["phonemes"])
++                + ("" if index == candidate_index else str(token["whitespace"]))
++            )
++        ]
++        assert reconstructed_ids != tokenize(full_phonemes)
++    all_candidates_removed = [
++        token_id
++        for index, token in enumerate(timing_tokens)
++        for token_id in tokenize(
++            str(token["phonemes"])
++            + ("" if index in candidate_indices else str(token["whitespace"]))
++        )
++    ]
++    assert all_candidates_removed == tokenize(full_phonemes)
++
++
++@pytest.mark.parametrize(
++    ("request_id", "model_position_count", "following_word"),
++    [
++        pytest.param(
++            "sha256:af7d46b8c029626b7f4293aae17392f0a1669a9f7fbdbf19ad5d7940e3e35844",
++            159,
++            "corporate",
++            id="chapter-6-segment-129",
++        ),
++        pytest.param(
++            "sha256:f10ec21d567ce7d1a6c0ac893593c3901804d22cc88c7b2de51ce7e92334e68c",
++            207,
++            "zone",
++            id="chapter-6-segment-204",
++        ),
++    ],
++)
++def test_reported_murderbot_possessive_mismatches_reproduce_missing_space(
++    request_id: str,
++    model_position_count: int,
++    following_word: str,
++) -> None:
++    """Reconcile model whitespace whose split possessive owner is source-proven."""
++    name = "Barish-Estranza"
++    name_phonemes = "bˈɑɹɹɪʃɛstɹˈænzəz"
++    possessive_phonemes = "ˈɛs"
++    following_phonemes = "kˈɔɹpəɹət" if following_word == "corporate" else "zˈOn"
++    suffix_phonemes = "z"
++    prefix_count = model_position_count - (
++        1
++        + len(name_phonemes)
++        + len(possessive_phonemes)
++        + 1
++        + len(following_phonemes)
++        + 1
++        + len(suffix_phonemes)
++    )
++    prefix_phonemes = "a" * prefix_count
++    source_text = f"prefix {name}’s {following_word} tail"
++    name_start = len("prefix ")
++    name_end = name_start + len(name)
++    following_start = name_end + 3
++    following_end = following_start + len(following_word)
++    suffix_start = following_end + 1
++    raw_tokens = [
++        SimpleNamespace(
++            text="prefix",
++            char_start=0,
++            char_end=len("prefix"),
++            meta={"phonemes": prefix_phonemes, "whitespace": " "},
++        ),
++        SimpleNamespace(
++            text=name,
++            char_start=name_start,
++            char_end=name_end,
++            meta={"phonemes": name_phonemes, "whitespace": ""},
++        ),
++        SimpleNamespace(
++            text="’",
++            char_start=name_end,
++            char_end=name_end + 1,
++            meta={"phonemes": "", "whitespace": ""},
++        ),
++        SimpleNamespace(
++            text="s",
++            char_start=name_end + 1,
++            char_end=name_end + 2,
++            meta={"phonemes": possessive_phonemes, "whitespace": ""},
++        ),
++        SimpleNamespace(
++            text=following_word,
++            char_start=following_start,
++            char_end=following_end,
++            meta={"phonemes": following_phonemes, "whitespace": " "},
++        ),
++        SimpleNamespace(
++            text="tail",
++            char_start=suffix_start,
++            char_end=suffix_start + len("tail"),
++            meta={"phonemes": suffix_phonemes, "whitespace": ""},
++        ),
++    ]
++    full_phonemes = (
++        prefix_phonemes
++        + " "
++        + name_phonemes
++        + possessive_phonemes
++        + " "
++        + following_phonemes
++        + " "
++        + suffix_phonemes
++    )
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    timing_tokens = _build_timing_tokens(
++        raw_tokens,
++        segment_start=0,
++        segment_end=len(source_text),
++        tokenize=tokenize,
++        phrase_text=source_text,
++        full_phonemes=full_phonemes,
++        full_token_ids=tokenize(full_phonemes),
++    )
++    timing_phonemes = "".join(
++        str(token["phonemes"]) + str(token["whitespace"]) for token in timing_tokens
++    )
++
++    assert prefix_count > 0, request_id
++    assert len(tokenize(full_phonemes)) == model_position_count
++    assert sum(token["model_span_token_count"] for token in timing_tokens) == model_position_count
++    assert timing_phonemes == full_phonemes
++    assert timing_tokens[2]["text"] == "’"
++    assert timing_tokens[3]["text"] == "s"
++    assert timing_tokens[3]["whitespace"] == " "
++    assert timing_tokens[3]["is_target"] is True
++
++
++@pytest.mark.parametrize(
++    ("source_gap", "valid_model_ids"),
++    [("  ", True), (" ", False)],
++    ids=("non-single-space-source-gap", "model-ids-do-not-match"),
++)
++def test_split_possessive_whitespace_keeps_unproven_geometry(
++    source_gap: str,
++    valid_model_ids: bool,
++) -> None:
++    source_text = f"’s{source_gap}corporate"
++    following_start = 2 + len(source_gap)
++    following_phonemes = "kˈɔɹpəɹət"
++    full_phonemes = "ˈɛs" + source_gap + following_phonemes
++    raw_tokens = (
++        SimpleNamespace(
++            text="’",
++            char_start=0,
++            char_end=1,
++            meta={"phonemes": "", "whitespace": ""},
++        ),
++        SimpleNamespace(
++            text="s",
++            char_start=1,
++            char_end=2,
++            meta={"phonemes": "ˈɛs", "whitespace": ""},
++        ),
++        SimpleNamespace(
++            text="corporate",
++            char_start=following_start,
++            char_end=following_start + len("corporate"),
++            meta={"phonemes": following_phonemes, "whitespace": ""},
++        ),
++    )
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    full_token_ids = tokenize(full_phonemes)
++    if not valid_model_ids:
++        full_token_ids[-1] += 1
++    timing_tokens = _build_timing_tokens(
++        list(raw_tokens),
++        segment_start=0,
++        segment_end=len(source_text),
++        tokenize=tokenize,
++        phrase_text=source_text,
++        full_phonemes=full_phonemes,
++        full_token_ids=full_token_ids,
++    )
++
++    assert timing_tokens[1]["whitespace"] == ""
++    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(
++        tokenize("ˈɛskˈɔɹpəɹət")
++    )
++
++
++def test_mixed_possessive_and_parenthesis_mismatch_keeps_equal_total_unreconciled() -> None:
++    source_text = "’s next) The"
++    full_phonemes = "ˈɛs nˈɛkstðˌə"
++    raw_tokens = [
++        SimpleNamespace(
++            text="’",
++            char_start=0,
++            char_end=1,
++            meta={"phonemes": "", "whitespace": ""},
++        ),
++        SimpleNamespace(
++            text="s",
++            char_start=1,
++            char_end=2,
++            meta={"phonemes": "ˈɛs", "whitespace": ""},
++        ),
++        SimpleNamespace(
++            text="next",
++            char_start=3,
++            char_end=7,
++            meta={"phonemes": "nˈɛkst", "whitespace": ""},
++        ),
++        SimpleNamespace(
++            text=")",
++            char_start=7,
++            char_end=8,
++            meta={"phonemes": "", "whitespace": " "},
++        ),
++        SimpleNamespace(
++            text="The",
++            char_start=9,
++            char_end=12,
++            meta={"phonemes": "ðˌə", "whitespace": ""},
++        ),
++    ]
++
++    def tokenize(value: str) -> list[int]:
++        return [ord(character) for character in value]
++
++    timing_tokens = _build_timing_tokens(
++        raw_tokens,
++        segment_start=0,
++        segment_end=len(source_text),
++        tokenize=tokenize,
++        phrase_text=source_text,
++        full_phonemes=full_phonemes,
++        full_token_ids=tokenize(full_phonemes),
++    )
++
++    assert sum(token["model_span_token_count"] for token in timing_tokens) == len(
++        tokenize(full_phonemes)
++    )
++    assert timing_tokens[1]["whitespace"] == ""
++    assert timing_tokens[3]["model_span_token_count"] == 1
++    assert timing_tokens[3]["whitespace"] == " "
++
++
+ def test_unsupported_phrase_language_uses_wrap_without_english_context() -> None:
+     config = ShortSentenceConfig(resolve_mode="phrase")
+     segment = make_segment("word", "abc")
