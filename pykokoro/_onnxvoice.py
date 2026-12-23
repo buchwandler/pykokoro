@@ -853,8 +853,17 @@ class KokoroRuntimeAdapter:
         metadata = getattr(result, "metadata", {})
         if not isinstance(metadata, Mapping):
             metadata = {}
+        runtime_metadata = dict(metadata)
+        for key in ("model_fingerprint", "enroller_fingerprint"):
+            fingerprint = getattr(result, key, None)
+            if (
+                isinstance(fingerprint, str)
+                and len(fingerprint) == 64
+                and all(character in "0123456789abcdef" for character in fingerprint)
+            ):
+                runtime_metadata[key] = fingerprint
         return KokoroVoicePack.from_array(
-            np.asarray(data), name=name, engine=enroller, metadata=metadata
+            np.asarray(data), name=name, engine=enroller, metadata=runtime_metadata
         )
 
     def prepare_reference(

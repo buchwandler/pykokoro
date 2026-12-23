@@ -75,10 +75,15 @@ def patch_resolver(monkeypatch: pytest.MonkeyPatch, *, transcript_required: bool
     )
 
 
-def test_inno_enrollment_uses_original_mono_audio_and_typed_options(
+def test_inno_enrollment_accepts_builtin_config_and_in_memory_stereo_audio(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     patch_resolver(monkeypatch)
+    monkeypatch.setattr(
+        onnxvoice_boundary,
+        "_onnxvoice",
+        lambda: pytest.fail("in-memory enrollment attempted asset resolution"),
+    )
     source = tone(44_100)
     stereo = np.column_stack((source, source * 0.5))
     renderer = FakeRenderer()
@@ -187,6 +192,8 @@ def test_runtime_adapter_forwards_inno_enrollment_and_wraps_pack() -> None:
             return SimpleNamespace(
                 data=np.zeros((510, 1, 256), dtype=np.float16),
                 metadata={"runtime_version": "0.2"},
+                model_fingerprint="a" * 64,
+                enroller_fingerprint="b" * 64,
             )
 
     resolved = SimpleNamespace(
@@ -219,6 +226,9 @@ def test_runtime_adapter_forwards_inno_enrollment_and_wraps_pack() -> None:
     assert pack.name == "voice"
     assert pack.engine == "inno-v0.2"
     assert pack.metadata["runtime_version"] == "0.2"
+
+    assert pack.metadata["model_fingerprint"] == "a" * 64
+    assert pack.metadata["enroller_fingerprint"] == "b" * 64
     assert calls == [
         (audio, {"sample_rate": 44_100, "enroller": "inno-v0.2", "options": {"fmax": 8_000.0}})
     ]
@@ -242,3 +252,35 @@ def test_runtime_adapter_requires_runtime_enrollment_support() -> None:
 
     with pytest.raises(ConfigurationError, match="does not support voice enrollment"):
         adapter.enroll_voice(tone(), sample_rate=24_000, enroller="inno-v0.2", options={})
+
+
+@pytest.mark.parametrize(
+    ("audio", "sample_rate", "message"),
+    [
+        (tone(), None, "sample_rate is required"),
+        (tone(), 0, "positive integer"),
+        (tone(), True, "positive integer"),
+        (np.empty(0, dtype=np.float32), 24_000, "non-empty mono"),
+        (np.full(24_000 * 3, np.nan, dtype=np.float32), 24_000, "only finite samples"),
+        (np.zeros(24_000 * 3, dtype=np.float32), 24_000, "silent or too quiet"),
+        (np.ones(24_000 * 3, dtype=np.float32), 24_000, "severely clipped"),
+    ],
+)
+def test_inno_enrollment_rejects_invalid_in_memory_audio_before_model_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+    audio: np.ndarray,
+    sample_rate: int | None,
+    message: str,
+) -> None:
+    renderer = FakeRenderer()
+    monkeypatch.setattr(
+        synthesizer_module,
+        "resolve_voice_enroller",
+        lambda *args, **kwargs: pytest.fail("invalid audio reached model resolution"),
+    )
+    synthesizer = KokoroSynthesizer(g2p=NoCallG2P(), renderer=renderer)
+
+    with pytest.raises(InvalidVoiceError, match=message):
+        synthesizer.enroll_voice(audio, sample_rate=sample_rate)
+
+    assert renderer.call is None

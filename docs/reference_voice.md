@@ -42,14 +42,16 @@ reference audio but no transcript, and returns a standard `[510, 1, 256]`
 Install the optional runtime dependencies with `pip install "pykokoro[cpu,inno]"`. The
 `inno` extra adds OnnxVoice's Inno runtime requirements.
 
-The published v1.0 r5 release provides the Inno enrollment artifacts. If a cached
-registry does not advertise Inno, refresh the model registry before enrolling.
-
-The maintained [`inno_tuner.py` example](../examples/inno_tuner.py) writes an AV_brody
-reference WAV and a second WAV with the same sentence followed by new text synthesized
-using the returned Inno voice pack. It uses separate AkinVox and Kokoro v1.0 models,
-which may download assets on first run. The comparison is for listening only. Inno tunes
-a voice but is not a strong identity cloner.
+The local registry may advertise Inno for Kokoro v1.0. If cached capability metadata is
+stale or does not include `inno-v0.2`, call `discover_models(refresh=True)` while
+online. This refreshes registry metadata only; it does not install model or Inno assets.
+A later enrollment reads the refreshed cache. Asset provisioning is separate and may
+still need the network on first use. The maintained
+[`inno_tuner.py` example](../examples/inno_tuner.py) writes an AV_brody reference WAV
+and a second WAV with the same sentence followed by new text synthesized using the
+returned Inno voice pack. It uses separate AkinVox and Kokoro v1.0 models, which may
+download assets on first run. The comparison is for listening only. Inno tunes a voice
+but is not a strong identity cloner.
 
 ```python
 from pykokoro import KokoroSynthesizer, KokoroVoicePack
@@ -64,6 +66,16 @@ with KokoroSynthesizer() as synthesizer:
     rendered.save_wav("tuned.wav")
 
 reloaded = KokoroVoicePack.load("speaker.npz")
+```
+
+For a real process boundary, run the two commands separately. The second process loads
+only the saved pack, needs no reference recording, and checks for finite nonempty audio
+at 24 kHz:
+
+```bash
+python examples/persistent_inno_voice.py enroll reference.wav --pack speaker.npz
+python examples/persistent_inno_voice.py synthesize "New words in the tuned voice." \
+  --pack speaker.npz --output tuned.wav
 ```
 
 The default engine is Inno, so omit `reference_text`. Supplying a transcript to Inno is
@@ -89,11 +101,55 @@ output format. The installed OnnxVoice distribution must implement the advertise
 enrollment contract. PyKokoro does not depend on the Inno source package, PyTorch,
 torchaudio, or Transformers.
 
-`KokoroVoicePack.save()` writes a versioned, pickle-free NPZ archive with the style
-data, format, base-model, engine, metadata, and fingerprint. `KokoroVoicePack.load()`
-validates the archive and fingerprint. `KokoroVoicePack.from_array()` imports a plain
-compatible NumPy array. A pack is not a `ReferenceVoice`, and the two formats are not
-interchangeable.
+### Capability refresh and offline behavior
+
+`discover_models(offline=True)` reads cached capability metadata only.
+`inspect_voice_enrollment_readiness()` is also strictly local: it reports `available`,
+`missing`, or `unknown` after inspecting metadata and installed files, but it does not
+enroll a voice or open an inference session. Unknown means the local metadata is
+insufficient; it is not proof that the model lacks Inno support.
+
+`discover_models(refresh=True)` explicitly requests a network refresh of registry
+metadata only. If refresh fails but a valid cache exists, the client can fall back to
+it; it never installs model assets. Combining `offline=True` and `refresh=True` raises
+`ValueError` before I/O. If an offline registry cache is missing or corrupt, discovery
+raises the underlying file/JSON error or `ModelRegistryError` and does not use the
+network. The readiness query reports unavailable registry metadata as `unknown`.
+
+`KokoroSynthesizer.enroll_voice()` has no offline switch. It may read or refresh
+registry metadata and may provision Kokoro/Inno assets through OnnxVoice. For offline
+deployment, provision the registry cache and required assets first, then inspect local
+readiness. `SynthesisConfig.refresh_model_assets` controls runtime asset provisioning
+and is separate from capability-registry refresh.
+
+A model that does not advertise the requested enroller raises `UnsupportedFeatureError`;
+unknown or unusable model selections raise `InvalidModelError`. Invalid audio raises
+`InvalidVoiceError`. Registry loading failures may be `FileNotFoundError`,
+`JSONDecodeError`, or `ModelRegistryError`. Runtime enrollment failures use
+`PyKokoroError` diagnostics; they do not include raw audio or transcript content.
+`KokoroVoicePack.save()` writes schema 1 of `pykokoro-voicepack-v1` as a pickle-free NPZ
+archive with exactly `data.npy` and `metadata_json_utf8.npy`. The finite voice tensor
+has shape `[510, 1, 256]` and dtype float16 or float32; `from_array()` canonicalizes
+imported arrays to float32. Metadata is bounded JSON, not a pickle or object array.
+Writes use a same-directory temporary file and atomic replacement.
+
+`KokoroVoicePack.fingerprint` is a content fingerprint over tensor dtype, shape and
+bytes, plus canonical name, engine, and metadata. It is not a SHA-256 of the NPZ file.
+When the runtime provides them, `metadata["model_fingerprint"]` and
+`metadata["enroller_fingerprint"]` preserve runtime technical provenance. These values
+are also not file-byte hashes. VoiceFolio or another caller that needs an exact archive
+hash must hash the saved file separately.
+
+New Inno enrollment packs include `metadata["base_model"]` with the selected Kokoro
+model ID. Static synthesis rejects a declared base-model ID that differs from the
+selected model. This check is model-ID level; runtime model fingerprints are retained as
+metadata but are not compared against the installed model at synthesis time. Historical
+or manually-created packs without a reliable `metadata["base_model"]` remain loadable
+and usable, with model compatibility unknown. The schema's top-level `base_model` field
+defaults to `"v1.0"` when that metadata is absent for backwards compatibility; this
+fallback is not provenance. Unsupported schema versions, unexpected fields, malformed
+arrays, and fingerprint mismatches are rejected when loading. A pack is not a
+`ReferenceVoice`, and the two formats are not interchangeable.
 
 Generated packs have no catalog voice calibration. Voice-level mode `off` and an
 explicit gain override are supported. Automatic named-voice calibration is unavailable.
@@ -159,12 +215,29 @@ a saved state with `ReferenceVoice.load()`; reference audio is not needed again.
 
 ## Saved state and privacy
 
-A `ReferenceVoice` NPZ stores model-bound conditioning tensors, their fingerprint, and
-optional SHA-256 metadata. It does not contain the original audio or transcript. A
-`KokoroVoicePack` stores only a normal static Kokoro style and metadata, not its source
-audio. Conditioning state is derived from a person's voice and should be handled as
-sensitive data. Protect and share it only with the speaker's permission. You must have
-permission to use reference voices for synthesis.
+A `ReferenceVoice` NPZ stores model-bound conditioning tensors and metadata, not the
+original audio or transcript. A `KokoroVoicePack` stores a static style and metadata,
+not its source audio. The `ReferenceVoice.fingerprint` identifies the canonical model
+binding, metadata, and conditioning tensors; the `KokoroVoicePack.fingerprint`
+identifies its style tensor, name, engine, and metadata. Neither is the SHA-256 of the
+saved NPZ file.
+
+The optional `reference_audio_sha256` hashes the original sample rate as ASCII decimal,
+a NUL byte, and the decoded, downmixed mono float32 sample bytes before resampling. For
+a WAV input it is not a hash of the original file bytes. `reference_text_sha256` hashes
+the exact UTF-8 bytes of the supplied transcript. These stable hashes are identifiers,
+not anonymization.
+
+When exposed by OnnxVoice, Inno `model_fingerprint` covers the model identity, selected
+distribution and quality, Inno revision, and SHA-256 records for the base model, Inno
+graph, and tuner metadata, excluding local paths. `enroller_fingerprint` covers the
+enroller ID, version and commit, checkpoint digest, graph digest, and tuner metadata
+digest. They are technical provenance, not an archive hash or a reference-audio hash. A
+caller that needs the exact saved-file hash must hash the file separately.
+
+Conditioning state is derived from a person's voice and should be handled as sensitive
+data. Protect and share it only with the speaker's permission. You must have permission
+to use reference voices for synthesis.
 
 The runtime uses OnnxVoice and ONNX Runtime. PyKokoro does not require PyTorch,
 torchaudio, Transformers, or the AkinVox Python package for these features. Reference

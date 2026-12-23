@@ -496,8 +496,15 @@ def resolve_synthesis_config(
             raise InvalidLanguageError(
                 f"Reference voice model {variant!r} does not support language {language!r}"
             )
-    elif isinstance(effective_voice, KokoroVoicePack) and profile.voice_mode != "static":
-        raise InvalidModelError("KokoroVoicePack requires a static Kokoro model")
+    elif isinstance(effective_voice, KokoroVoicePack):
+        if profile.voice_mode != "static":
+            raise InvalidModelError("KokoroVoicePack requires a static Kokoro model")
+        base_model = effective_voice.metadata.get("base_model")
+        if isinstance(base_model, str) and base_model.strip() and base_model != variant:
+            raise InvalidModelError(
+                f"KokoroVoicePack declares base model {base_model!r}, "
+                f"but the configured model is {variant!r}"
+            )
     elif profile.voice_mode == "reference" and not reference_enrollment:
         raise InvalidVoiceError(
             "This model requires a ReferenceVoice. Enroll a reference voice before synthesis."

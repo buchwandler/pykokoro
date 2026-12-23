@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, cast
 
+from .exceptions import BackendError, ConfigurationError
 from .model_profiles import (
     canonical_voice_name,
     get_registry_model_profile,
@@ -79,6 +82,205 @@ class ModelDiscoveryResult:
     cache_fallback: bool
     offline: bool = False
     refreshed: bool = False
+
+
+VoiceEnrollmentReadinessStatus = Literal["available", "missing", "unknown"]
+
+
+@dataclass(frozen=True, slots=True)
+class VoiceEnrollmentReadiness:
+    """Network-free local readiness evidence for one voice enroller."""
+
+    model_id: str
+    enroller_id: str
+    status: VoiceEnrollmentReadinessStatus
+    checks_performed: tuple[str, ...]
+    missing_assets: tuple[str, ...] = ()
+    detail: str | None = None
+
+
+def inspect_voice_enrollment_readiness(
+    model_id: str,
+    enroller_id: str = "inno-v0.2",
+    *,
+    cache_dir: str | Path | None = None,
+) -> VoiceEnrollmentReadiness:
+    """Inspect cached capability metadata and local assets without network or sessions.
+
+    The registry lookup is forced offline. OnnxVoice is used only to list local
+    installations, and Inno metadata validation does not open a model session.
+    """
+
+    if enroller_id != "inno-v0.2":
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "unknown",
+            (),
+            detail="Local readiness inspection is implemented only for inno-v0.2.",
+        )
+    checks = ["cached model registry inspected offline"]
+    try:
+        registry = RegistryClient().load(offline=True)
+        model = registry.model(model_id)
+    except (ModelRegistryError, OSError, json.JSONDecodeError) as exc:
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "unknown",
+            tuple(checks),
+            detail=f"Local registry metadata is unavailable: {exc}",
+        )
+
+    if "voice_enrollers" not in model.runtime:
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "unknown",
+            tuple(checks),
+            detail="Local registry metadata does not declare voice enrollers.",
+        )
+    try:
+        enrollers = model.voice_enrollers
+    except ModelRegistryError as exc:
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "unknown",
+            tuple(checks),
+            detail=f"Local voice-enroller metadata is invalid: {exc}",
+        )
+    if not any(enroller.id == enroller_id for enroller in enrollers):
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "missing",
+            tuple(checks),
+            detail="The cached model metadata does not advertise this enroller.",
+        )
+    checks.append("requested enroller is declared by cached model metadata")
+    if not model.runtime_available:
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "missing",
+            tuple(checks),
+            missing_assets=(f"kokoro:{model_id}",),
+            detail="The model registry does not advertise a runtime-ready model distribution.",
+        )
+
+    try:
+        from ._onnxvoice import _onnxvoice
+
+        manager = _onnxvoice().OnnxVoice(cache_dir=cache_dir, offline=True)
+        installations = manager.find_installed(f"kokoro:{model_id}")
+    except (BackendError, ConfigurationError, OSError) as exc:
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "unknown",
+            tuple(checks),
+            detail=f"Local OnnxVoice installations could not be inspected: {exc}",
+        )
+    checks.append("local OnnxVoice installations inspected without loading sessions")
+    if not installations:
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "missing",
+            tuple(checks),
+            missing_assets=(f"kokoro:{model_id}",),
+            detail="No local installation matches this Kokoro model.",
+        )
+
+    try:
+        from onnxvoice.errors import CapabilityError
+        from onnxvoice.systems.kokoro_inno import (
+            INNO_GRAPH_COMPONENT,
+            INNO_METADATA_COMPONENT,
+            validate_inno_installation,
+        )
+    except ImportError as exc:
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "unknown",
+            tuple(checks),
+            detail=f"Installed OnnxVoice cannot validate Inno assets: {exc}",
+        )
+
+    checks.append("Inno installation metadata and required artifact files inspected")
+    missing_assets: set[str] = set()
+    unknown_installation = False
+    for installation in installations:
+        artifacts = tuple(getattr(installation, "artifacts", ()) or ())
+        try:
+            validate_inno_installation(installation)
+        except CapabilityError:
+            missing_before = len(missing_assets)
+            artifact_keys = {
+                (getattr(artifact, "role", None), getattr(artifact, "component", None))
+                for artifact in artifacts
+            }
+            for role, component in (
+                ("model", INNO_GRAPH_COMPONENT),
+                ("metadata", INNO_METADATA_COMPONENT),
+            ):
+                if (role, component) not in artifact_keys:
+                    missing_assets.add(f"{role}:{component}")
+            if not any(
+                getattr(artifact, "role", None) == "model"
+                and getattr(artifact, "component", None) != INNO_GRAPH_COMPONENT
+                for artifact in artifacts
+            ):
+                missing_assets.add("model:base")
+            if len(missing_assets) == missing_before:
+                unknown_installation = True
+            continue
+
+        required_artifacts = [
+            artifact for artifact in artifacts if getattr(artifact, "role", None) == "model"
+        ] + [
+            artifact
+            for artifact in artifacts
+            if (getattr(artifact, "role", None), getattr(artifact, "component", None))
+            == ("metadata", INNO_METADATA_COMPONENT)
+        ]
+        unavailable = []
+        for artifact in required_artifacts:
+            path = getattr(artifact, "path", None)
+            if path is None or not Path(path).is_file():
+                unavailable.append(artifact)
+        if not unavailable:
+            return VoiceEnrollmentReadiness(
+                model_id,
+                enroller_id,
+                "available",
+                tuple(checks),
+                detail="Required local model and Inno assets are present.",
+            )
+        for artifact in unavailable:
+            role = str(getattr(artifact, "role", "asset"))
+            component = getattr(artifact, "component", None) or "base"
+            missing_assets.add(f"{role}:{component}")
+
+    if unknown_installation:
+        return VoiceEnrollmentReadiness(
+            model_id,
+            enroller_id,
+            "unknown",
+            tuple(checks),
+            missing_assets=tuple(sorted(missing_assets)),
+            detail="Installed assets do not provide enough valid Inno metadata to verify readiness.",
+        )
+    return VoiceEnrollmentReadiness(
+        model_id,
+        enroller_id,
+        "missing",
+        tuple(checks),
+        missing_assets=tuple(sorted(missing_assets)),
+        detail="Required local model or Inno assets are missing.",
+    )
 
 
 def discover_models(

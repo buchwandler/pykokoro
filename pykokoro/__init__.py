@@ -18,7 +18,10 @@ if TYPE_CHECKING:
         ModelDiscoveryResult,
         VoiceCapabilities,
         VoiceEnrollerSpec,
+        VoiceEnrollmentReadiness,
+        VoiceEnrollmentReadinessStatus,
         discover_models,
+        inspect_voice_enrollment_readiness,
     )
     from .lexicon_discovery import (
         LexiconCapabilities,
@@ -88,24 +91,33 @@ def __getattr__(name: str) -> Any:
     if name in {
         "ModelCapabilities",
         "ModelDiscoveryResult",
-        "VoiceEnrollerSpec",
         "VoiceCapabilities",
+        "VoiceEnrollmentReadiness",
+        "VoiceEnrollmentReadinessStatus",
+        "VoiceEnrollerSpec",
         "discover_models",
+        "inspect_voice_enrollment_readiness",
     }:
         from .discovery import (
             ModelCapabilities,
             ModelDiscoveryResult,
             VoiceCapabilities,
             VoiceEnrollerSpec,
+            VoiceEnrollmentReadiness,
+            VoiceEnrollmentReadinessStatus,
             discover_models,
+            inspect_voice_enrollment_readiness,
         )
 
         return {
             "ModelCapabilities": ModelCapabilities,
             "ModelDiscoveryResult": ModelDiscoveryResult,
-            "VoiceEnrollerSpec": VoiceEnrollerSpec,
             "VoiceCapabilities": VoiceCapabilities,
+            "VoiceEnrollmentReadiness": VoiceEnrollmentReadiness,
+            "VoiceEnrollmentReadinessStatus": VoiceEnrollmentReadinessStatus,
+            "VoiceEnrollerSpec": VoiceEnrollerSpec,
             "discover_models": discover_models,
+            "inspect_voice_enrollment_readiness": inspect_voice_enrollment_readiness,
         }[name]
     if name in {"LexiconCapabilities", "LexiconDiscoveryResult", "discover_lexicons"}:
         from .lexicon_discovery import (
@@ -143,6 +155,9 @@ __all__ = [
     "VoiceEnrollerSpec",
     "VoiceCapabilities",
     "discover_models",
+    "VoiceEnrollmentReadiness",
+    "VoiceEnrollmentReadinessStatus",
+    "inspect_voice_enrollment_readiness",
     "LexiconCapabilities",
     "LexiconDiscoveryResult",
     "discover_lexicons",

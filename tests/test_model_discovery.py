@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, dataclass
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import pykokoro._onnxvoice as onnxvoice_adapter
 import pykokoro.discovery as discovery
 from pykokoro.model_profiles import get_registry_model_profile
 from pykokoro.model_registry import ModelRegistry
@@ -229,11 +232,19 @@ def _use_fixture(monkeypatch: pytest.MonkeyPatch) -> RegistryClientStub:
 
 
 def test_discover_models_is_public() -> None:
-    from pykokoro import ModelCapabilities, ModelDiscoveryResult, discover_models
+    from pykokoro import (
+        ModelCapabilities,
+        ModelDiscoveryResult,
+        VoiceEnrollmentReadiness,
+        discover_models,
+        inspect_voice_enrollment_readiness,
+    )
 
     assert callable(discover_models)
+    assert callable(inspect_voice_enrollment_readiness)
     assert ModelCapabilities.__module__ == "pykokoro.discovery"
     assert ModelDiscoveryResult.__module__ == "pykokoro.discovery"
+    assert VoiceEnrollmentReadiness.__module__ == "pykokoro.discovery"
 
 
 def test_discovery_returns_complete_sorted_contract(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -379,6 +390,10 @@ def test_discovery_uses_selected_distribution(monkeypatch: pytest.MonkeyPatch) -
 def test_offline_refresh_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     client = _use_fixture(monkeypatch)
 
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *args, **kwargs: pytest.fail("offline refresh attempted a network request"),
+    )
     with pytest.raises(ValueError, match="offline and refresh cannot be combined"):
         discovery.discover_models(offline=True, refresh=True)
     assert client.calls == []
@@ -404,3 +419,164 @@ def test_discovery_never_downloads_assets_or_imports_onnx(monkeypatch: pytest.Mo
 
     assert result.models
     assert "onnxruntime" not in discovery.__dict__
+
+
+@dataclass(frozen=True)
+class _ArtifactFixture:
+    role: str
+    component: str | None
+    path: Path
+
+
+class _InstallationFixture:
+    def __init__(self, artifacts: tuple[_ArtifactFixture, ...]) -> None:
+        self.artifacts = artifacts
+        self.metadata = {
+            "runtime": {
+                "layout": "single-onnx-v1",
+                "voice_enrollers": [
+                    {
+                        "id": "inno-v0.2",
+                        "kind": "kokoro-voicepack-tuner",
+                        "input": "reference-audio",
+                        "model_component": "inno_voicepack",
+                        "metadata_component": "inno_tuner",
+                        "transcript_required": False,
+                        "min_seconds": 3.0,
+                        "recommended_seconds": 5.0,
+                        "max_seconds": 30.0,
+                        "output": {
+                            "format": "kokoro-voicepack-v1",
+                            "shape": [510, 1, 256],
+                            "dtype": "float32",
+                        },
+                    }
+                ],
+            }
+        }
+
+    def require_artifact(
+        self, role: str, *, component: str | None = None, quality: str | None = None
+    ) -> _ArtifactFixture:
+        matches = [
+            artifact
+            for artifact in self.artifacts
+            if artifact.role == role and artifact.component == component
+        ]
+        if len(matches) != 1:
+            raise KeyError((role, component, quality))
+        return matches[0]
+
+
+def _inno_installation(tmp_path: Path, *, include_graph: bool = True) -> _InstallationFixture:
+    artifact_specs: list[tuple[str, str | None]] = [("model", None)]
+    if include_graph:
+        artifact_specs.append(("model", "inno_voicepack"))
+    artifact_specs.append(("metadata", "inno_tuner"))
+    artifacts = []
+    for role, component in artifact_specs:
+        path = tmp_path / f"{role}-{component or 'base'}.bin"
+        path.write_bytes(b"fixture")
+        artifacts.append(_ArtifactFixture(role, component, path))
+    return _InstallationFixture(tuple(artifacts))
+
+
+def _patch_local_onnxvoice(
+    monkeypatch: pytest.MonkeyPatch,
+    installations: list[_InstallationFixture],
+    calls: list[tuple[str, object]],
+) -> None:
+    class OnnxVoiceStub:
+        def __init__(self, *, cache_dir: str | Path | None, offline: bool) -> None:
+            calls.append(("init", (cache_dir, offline)))
+
+        def find_installed(self, ref: str) -> list[_InstallationFixture]:
+            calls.append(("find", ref))
+            return installations
+
+    monkeypatch.setattr(
+        onnxvoice_adapter, "_onnxvoice", lambda: SimpleNamespace(OnnxVoice=OnnxVoiceStub)
+    )
+
+
+def test_local_enrollment_readiness_is_offline_and_session_free(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client = _use_fixture(monkeypatch)
+    manager_calls: list[tuple[str, object]] = []
+    _patch_local_onnxvoice(monkeypatch, [_inno_installation(tmp_path)], manager_calls)
+    monkeypatch.setattr(
+        "pykokoro.model_registry.download_artifact",
+        lambda *args, **kwargs: pytest.fail("readiness downloaded an asset"),
+    )
+
+    cache_dir = tmp_path / "cache"
+    result = discovery.inspect_voice_enrollment_readiness("de-anna", cache_dir=cache_dir)
+
+    assert result.status == "available"
+    assert result.missing_assets == ()
+    assert "cached model registry inspected offline" in result.checks_performed
+    assert "local OnnxVoice installations inspected without loading sessions" in (
+        result.checks_performed
+    )
+    assert client.calls == [{"offline": True, "refresh": False}]
+    assert manager_calls == [("init", (cache_dir, True)), ("find", "kokoro:de-anna")]
+
+
+def test_local_enrollment_readiness_reports_missing_inno_artifact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _use_fixture(monkeypatch)
+    manager_calls: list[tuple[str, object]] = []
+    _patch_local_onnxvoice(
+        monkeypatch, [_inno_installation(tmp_path, include_graph=False)], manager_calls
+    )
+
+    result = discovery.inspect_voice_enrollment_readiness("de-anna")
+
+    assert result.status == "missing"
+    assert result.missing_assets == ("model:inno_voicepack",)
+
+
+def test_local_enrollment_readiness_does_not_infer_absent_capability_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = _registry()
+    del registry.data["models"]["de-anna"]["runtime"]["voice_enrollers"]
+    client = RegistryClientStub(registry)
+    monkeypatch.setattr(discovery, "RegistryClient", lambda: client)
+    monkeypatch.setattr(
+        onnxvoice_adapter,
+        "_onnxvoice",
+        lambda: pytest.fail("readiness queried assets without capability metadata"),
+    )
+
+    result = discovery.inspect_voice_enrollment_readiness("de-anna")
+
+    assert result.status == "unknown"
+    assert result.missing_assets == ()
+    assert "does not declare voice enrollers" in (result.detail or "")
+    assert client.calls == [{"offline": True, "refresh": False}]
+
+
+def test_local_enrollment_readiness_reports_unknown_without_registry_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class MissingRegistryClient:
+        def load(self, *, offline: bool = False, refresh: bool = False) -> ModelRegistry:
+            assert offline is True
+            assert refresh is False
+            raise FileNotFoundError("no local registry cache")
+
+    monkeypatch.setattr(discovery, "RegistryClient", MissingRegistryClient)
+    monkeypatch.setattr(
+        onnxvoice_adapter,
+        "_onnxvoice",
+        lambda: pytest.fail("readiness inspected assets without registry metadata"),
+    )
+
+    result = discovery.inspect_voice_enrollment_readiness("de-anna")
+
+    assert result.status == "unknown"
+    assert result.missing_assets == ()
+    assert "no local registry cache" in (result.detail or "")

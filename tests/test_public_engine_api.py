@@ -30,9 +30,12 @@ from pykokoro import (
     VoiceConditioning,
     VoiceEnrollerSpec,
     VoiceEnrollmentEngine,
+    VoiceEnrollmentReadiness,
+    VoiceEnrollmentReadinessStatus,
     VoiceLevelApplication,
     VoiceLevelConfig,
     build_synthesis_identity,
+    inspect_voice_enrollment_readiness,
 )
 from pykokoro.types import PhonemeSegment
 
@@ -46,6 +49,9 @@ def test_public_api_exports_request_and_result_types() -> None:
         "ModelDiscoveryResult",
         "VoiceEnrollerSpec",
         "VoiceCapabilities",
+        "VoiceEnrollmentReadiness",
+        "VoiceEnrollmentReadinessStatus",
+        "inspect_voice_enrollment_readiness",
         "discover_models",
         "LexiconCapabilities",
         "LexiconDiscoveryResult",
@@ -134,6 +140,9 @@ def test_public_api_exports_request_and_result_types() -> None:
             VoiceConditioning,
             VoiceEnrollmentEngine,
             VoiceEnrollerSpec,
+            VoiceEnrollmentReadiness,
+            VoiceEnrollmentReadinessStatus,
+            inspect_voice_enrollment_readiness,
         )
     )
 

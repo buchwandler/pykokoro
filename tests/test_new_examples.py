@@ -13,11 +13,12 @@ from examples import (
     inno_tuner,
     language_routing,
     long_text,
+    persistent_inno_voice,
     reference_voice,
     result_metadata,
     voice_blend,
 )
-from pykokoro import AssetProgressEvent, ConsoleAssetProgress, ReferenceVoice
+from pykokoro import AssetProgressEvent, ConsoleAssetProgress, KokoroVoicePack, ReferenceVoice
 
 
 def test_long_text_example_keeps_one_unmodified_request() -> None:
@@ -332,3 +333,62 @@ def test_inno_tuner_example_uses_separate_models_and_enrolls_reference(
     assert str(reference_path) in output
     assert str(tuned_path) in output
     assert output.count("24000 Hz") == 2
+
+
+def test_persistent_inno_example_reloads_pack_and_verifies_output(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    pack = KokoroVoicePack.from_array(
+        np.ones((510, 1, 256), dtype=np.float32),
+        engine="inno-v0.2",
+        metadata={"base_model": "v1.0"},
+    )
+    calls: list[tuple[object, ...]] = []
+
+    class FakeSynthesizer:
+        def __init__(self, config: object) -> None:
+            self.config = config
+
+        def __enter__(self) -> FakeSynthesizer:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def enroll_voice(
+            self, reference_audio: Path, *, engine: str, language: str, name: str
+        ) -> KokoroVoicePack:
+            calls.append(("enroll", reference_audio, engine, language, name))
+            return pack
+
+        def synthesize_text(
+            self, text: str, *, language: str, voice: KokoroVoicePack
+        ) -> _FakeResult:
+            calls.append(("synthesize", text, language, voice.fingerprint))
+            return _FakeResult(id="persistent", text=text, language=language, voice=voice)
+
+    monkeypatch.setattr(persistent_inno_voice, "KokoroSynthesizer", FakeSynthesizer)
+    reference_path = tmp_path / "reference.wav"
+    pack_path = tmp_path / "speaker-inno.npz"
+    output_path = tmp_path / "persistent-inno.wav"
+
+    persistent_inno_voice.main(["enroll", str(reference_path), "--pack", str(pack_path)])
+    persistent_inno_voice.main(
+        [
+            "synthesize",
+            "New text without the reference recording.",
+            "--pack",
+            str(pack_path),
+            "--output",
+            str(output_path),
+        ]
+    )
+
+    restored = KokoroVoicePack.load(pack_path)
+    assert restored.fingerprint == pack.fingerprint
+    assert calls == [
+        ("enroll", reference_path, "inno", "en-us", "persistent-inno-speaker"),
+        ("synthesize", "New text without the reference recording.", "en-us", pack.fingerprint),
+    ]
+    assert output_path.read_bytes() == b"fake wav"
+    assert "Verified 4 finite samples at 24000 Hz" in capsys.readouterr().out

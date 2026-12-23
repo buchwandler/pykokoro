@@ -24,8 +24,11 @@ from pykokoro import (
     VoiceCapabilities,
     VoiceEnrollerSpec,
     VoiceEnrollmentEngine,
+    VoiceEnrollmentReadiness,
+    VoiceEnrollmentReadinessStatus,
     discover_lexicons,
     discover_models,
+    inspect_voice_enrollment_readiness,
 )
 
 config = SynthesisConfig(voice="af_sarah", generation=GenerationConfig(lang="en-us"))
@@ -64,11 +67,16 @@ assert_type(ConsoleAssetProgress, type[ConsoleAssetProgress])
 assert_type(ModelCapabilities, type[ModelCapabilities])
 assert_type(ModelDiscoveryResult, type[ModelDiscoveryResult])
 assert_type(VoiceCapabilities, type[VoiceCapabilities])
+assert_type(VoiceEnrollmentReadiness, type[VoiceEnrollmentReadiness])
 assert_type(VoiceEnrollerSpec, type[VoiceEnrollerSpec])
 assert_type(KokoroVoicePack, type[KokoroVoicePack])
 assert_type(InnoEnrollmentOptions, type[InnoEnrollmentOptions])
 model_discoverer: Callable[..., ModelDiscoveryResult] = discover_models
 assert_type(model_discoverer, Callable[..., ModelDiscoveryResult])
+readiness_inspector: Callable[..., VoiceEnrollmentReadiness] = inspect_voice_enrollment_readiness
+assert_type(readiness_inspector, Callable[..., VoiceEnrollmentReadiness])
+readiness_status: VoiceEnrollmentReadinessStatus = "unknown"
+assert_type(readiness_status, VoiceEnrollmentReadinessStatus)
 assert_type(LexiconCapabilities, type[LexiconCapabilities])
 assert_type(LexiconDiscoveryResult, type[LexiconDiscoveryResult])
 lexicon_discoverer: Callable[..., LexiconDiscoveryResult] = discover_lexicons

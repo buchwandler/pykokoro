@@ -13,6 +13,9 @@ from pykokoro import (
     ReferenceVoice,
     RequestMeasure,
     VoiceEnrollerSpec,
+    VoiceEnrollmentReadiness,
+    VoiceEnrollmentReadinessStatus,
+    inspect_voice_enrollment_readiness,
     KokoroSynthesizer,
     SynthesisConfig,
     SayAsSpan,
@@ -29,8 +32,8 @@ from pykokoro import (
 | Source context and timing | `PronunciationOverride`, `LinguisticToken`, `SayAsSpan`, `WordTiming`                                                                                                                                                                                                                                                                                                               |
 | Configuration             | `SynthesisConfig`, `AudioOutputPolicy`, `GenerationConfig`, `LanguageRoutingConfig`, `TokenizerConfig`, `ShortSentenceConfig`, `LongTextSplitMode`                                                                                                                                                                                                                                  |
 | Voice level               | `VoiceLevelConfig`, `VoiceLevelApplication`, `VoiceBlend`                                                                                                                                                                                                                                                                                                                           |
-| Voice enrollment          | `KokoroVoicePack`, `ReferenceVoice`, `InnoEnrollmentOptions`, `KokoroSynthesizer.enroll_voice()`                                                                                                                                                                                                                                                                                    |
-| Model discovery           | `ModelCapabilities`, `ModelDiscoveryResult`, `VoiceCapabilities`, `VoiceEnrollerSpec`, `discover_models`                                                                                                                                                                                                                                                                            |
+| Voice enrollment          | `KokoroVoicePack`, `ReferenceVoice`, `InnoEnrollmentOptions`, `KokoroSynthesizer.enroll_voice()`; persistent packs use a pickle-free schema-1 NPZ format                                                                                                                                                                                                                            |
+| Model discovery           | `ModelCapabilities`, `ModelDiscoveryResult`, `VoiceCapabilities`, `VoiceEnrollerSpec`, `discover_models`, `VoiceEnrollmentReadiness`, `VoiceEnrollmentReadinessStatus`, `inspect_voice_enrollment_readiness`                                                                                                                                                                        |
 | Lexicon discovery         | `LexiconCapabilities`, `LexiconDiscoveryResult`, `discover_lexicons`                                                                                                                                                                                                                                                                                                                |
 | Local G2Lex inputs        | `G2LexFileRef`, `G2LexFileInspection`, `inspect_g2lex_file`                                                                                                                                                                                                                                                                                                                         |
 | Asset progress            | `AssetProgressEvent`, `AssetProgressCallback`, `ConsoleAssetProgress`                                                                                                                                                                                                                                                                                                               |
@@ -216,11 +219,11 @@ them.
 
 `KokoroSynthesizer.enroll_voice()` defaults to `engine="inno"`. It accepts reference
 audio without a transcript and returns a portable `KokoroVoicePack` for ordinary static
-Kokoro synthesis. The versioned NPZ save/load format is pickle-free. Inno enrollment
-requires a runtime-supported `inno-v0.2` model capability. `VoiceEnrollerSpec` discovery
-metadata reports its requirements and output format without loading model weights.
-
-AkinVox remains a separate, explicit path. Use `engine="akinvox"` and provide the exact
+Kokoro synthesis. The schema-1 NPZ format is pickle-free and documented in the
+[voice enrollment guide](reference_voice.md#inno-voice-tuning). Inno enrollment requires
+a runtime-supported `inno-v0.2` model capability. `VoiceEnrollerSpec` discovery metadata
+reports its requirements and output format without loading model weights. AkinVox
+remains a separate, explicit path. Use `engine="akinvox"` and provide the exact
 transcript to return a model-bound `ReferenceVoice`. The voice pack and reference state
 are not interchangeable. See the [voice enrollment guide](reference_voice.md) for engine
 requirements, audio limits, persistence, calibration limitations, privacy, and examples.
@@ -283,6 +286,12 @@ calibration is an engine-local option; it is not whole-program loudness masterin
    :members:
    :undoc-members:
 
+.. autoclass:: pykokoro.VoiceEnrollmentReadiness
+   :members:
+   :undoc-members:
+
+.. autofunction:: pykokoro.inspect_voice_enrollment_readiness
+
 .. autofunction:: pykokoro.discover_models
 
 .. autoclass:: pykokoro.LexiconCapabilities
@@ -305,6 +314,12 @@ without loading synthesis weights or creating an ONNX session. Offline discovery
 available local metadata; it does not install model or lexicon assets. Use the inventory
 to select an available model/language/voice rather than inferring compatibility from a
 voice name.
+
+`inspect_voice_enrollment_readiness()` is a separate local check. It forces an offline
+registry read, inspects verified local OnnxVoice installations, validates Inno
+capability metadata and required artifact files, and does not download assets or create
+model sessions. Its status is `available`, `missing`, or `unknown`; missing metadata
+remains unknown rather than being treated as proof that an enroller is unavailable.
 
 `discover_lexicons()` covers registered selectors. For a local file, call
 `inspect_g2lex_file(path)` to validate and read its manifest without traversing the

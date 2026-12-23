@@ -506,12 +506,18 @@ class OnnxRequestRenderer:
         if profile.voice_mode != "static":
             raise InvalidVoiceError("Inno enrollment requires a static Kokoro model")
         backend = self._get_backend(resolved)
-        return backend.enroll_voice(
+        backend = self._get_backend(resolved)
+        pack = backend.enroll_voice(
             audio.mono_audio,
             sample_rate=audio.original_sample_rate,
             enroller=enroller,
             options=options.to_runtime_options(),
             name=name,
+        )
+        metadata = dict(pack.metadata)
+        metadata["base_model"] = profile.variant
+        return KokoroVoicePack.from_array(
+            pack.data, name=pack.name, engine=pack.engine, metadata=metadata
         )
 
     def enroll_voice(

@@ -44,7 +44,12 @@ _GROUPS: dict[str, set[str]] = {
         "portuguese.py",
         "spanish.py",
     },
-    "optional-heavy": {"all_voices.py", "short_sentence_demo.py", "inno_tuner.py"},
+    "optional-heavy": {
+        "all_voices.py",
+        "short_sentence_demo.py",
+        "inno_tuner.py",
+        "persistent_inno_voice.py",
+    },
 }
 _GROUP_CHOICES = tuple(_GROUPS)
 RunCommand = Callable[..., subprocess.CompletedProcess[str]]

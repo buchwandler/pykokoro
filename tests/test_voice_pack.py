@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from pathlib import Path
 from types import MappingProxyType
 
@@ -127,3 +129,70 @@ def test_voice_pack_load_rejects_tampered_fingerprint(tmp_path: Path) -> None:
 
     with pytest.raises(InvalidVoiceError, match="fingerprint does not match"):
         KokoroVoicePack.load(path)
+
+
+def test_voice_pack_load_rejects_oversized_member_before_numpy_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "oversized.npz"
+    metadata = io.BytesIO()
+    np.save(metadata, np.frombuffer(b"{}", dtype=np.uint8), allow_pickle=False)
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("data.npy", b"x" * 600_000)
+        archive.writestr("metadata_json_utf8.npy", metadata.getvalue())
+
+    monkeypatch.setattr(
+        "pykokoro.voice_pack.np.load",
+        lambda *args, **kwargs: pytest.fail("oversized archive reached numpy.load"),
+    )
+    with pytest.raises(InvalidVoiceError, match="data exceeds the supported size limit"):
+        KokoroVoicePack.load(path)
+
+
+def test_voice_pack_load_rejects_oversized_declared_shape_before_numpy_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "oversized-shape.npz"
+    data_header = io.BytesIO()
+    np.lib.format.write_array_header_1_0(
+        data_header,
+        {"descr": np.dtype(np.float32).str, "fortran_order": False, "shape": (10**12, 1, 256)},
+    )
+    metadata = io.BytesIO()
+    np.save(metadata, np.frombuffer(b"{}", dtype=np.uint8), allow_pickle=False)
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("data.npy", data_header.getvalue())
+        archive.writestr("metadata_json_utf8.npy", metadata.getvalue())
+
+    monkeypatch.setattr(
+        "pykokoro.voice_pack.np.load",
+        lambda *args, **kwargs: pytest.fail("invalid array shape reached numpy.load"),
+    )
+    with pytest.raises(InvalidVoiceError, match="must have shape"):
+        KokoroVoicePack.load(path)
+
+
+def test_voice_pack_save_preserves_target_when_atomic_write_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "speaker.npz"
+    path.write_bytes(b"existing pack")
+    pack = KokoroVoicePack.from_array(make_data())
+
+    def fail_write(*args: object, **kwargs: object) -> None:
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr("pykokoro.voice_pack.np.savez_compressed", fail_write)
+    with pytest.raises(OSError, match="simulated write failure"):
+        pack.save(path)
+
+    assert path.read_bytes() == b"existing pack"
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_voice_pack_save_rejects_oversized_metadata(tmp_path: Path) -> None:
+    pack = KokoroVoicePack.from_array(make_data(), metadata={"note": "x" * 1_048_576})
+
+    with pytest.raises(InvalidVoiceError, match="metadata exceeds the supported size limit"):
+        pack.save(tmp_path / "oversized-metadata.npz")
+    assert list(tmp_path.iterdir()) == []

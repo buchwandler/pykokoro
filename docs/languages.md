@@ -108,11 +108,16 @@ for profile in inventory.models:
 ```
 
 Discovery does not load model weights or create an ONNX inference session. It reports
-model profile metadata (including language and voice compatibility) and runtime status;
-offline mode avoids refreshing remote metadata. The result is a capability inventory,
-not a synthesis guarantee if the required model assets are not installed or cannot be
-reached. See [`models_and_languages.py`](../examples/models_and_languages.py) for
-inventory and optional selected-model synthesis.
+model profile metadata (including language and voice compatibility) and runtime status.
+An explicit `refresh=True` request attempts to refresh registry metadata only; it does
+not install model assets. `offline=True` is cache-only and cannot be combined with
+refresh (`ValueError` before I/O). If no usable offline cache exists, discovery raises
+the underlying file/JSON error or `ModelRegistryError` rather than using the network.
+The result is a capability inventory, not a synthesis guarantee if required model assets
+are missing. See [`models_and_languages.py`](../examples/models_and_languages.py) for
+inventory and optional selected-model synthesis. Inno-specific local asset checks are
+described in the
+[voice enrollment guide](reference_voice.md#capability-refresh-and-offline-behavior).
 
 Reference-only profiles report `voice_mode="reference"`, an empty `voices` tuple, no
 default voice, `supports_reference_enrollment=True`, and `speed_supported=False`. Use
